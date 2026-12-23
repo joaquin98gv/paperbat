@@ -24,7 +24,11 @@ impl RgbColor {
     }
 }
 
-fn ensure_helvetica_font(doc: &mut Document, page_id: ObjectId, bold: bool) -> Result<String> {
+pub(crate) fn ensure_helvetica_font(
+    doc: &mut Document,
+    page_id: ObjectId,
+    bold: bool,
+) -> Result<String> {
     let base_font = if bold { "Helvetica-Bold" } else { "Helvetica" };
     let font_key = if bold { "PBHelvB" } else { "PBHelv" };
 

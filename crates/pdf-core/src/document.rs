@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 /// Apply `f` to an object and everything nested in it (references are not followed).
-fn walk(object: &mut Object, f: &mut impl FnMut(&mut Object)) {
+pub(crate) fn walk(object: &mut Object, f: &mut impl FnMut(&mut Object)) {
     f(object);
     match object {
         Object::Array(items) => items.iter_mut().for_each(|o| walk(o, f)),

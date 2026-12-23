@@ -408,8 +408,8 @@ fn v1_exporters_and_pro_tools() {
     assert_eq!(md_pages, 5);
     let md_content = std::fs::read_to_string(&md_path).unwrap();
     assert!(md_content.starts_with("# Paperbat Sample Document"));
-    assert!(md_content.contains("## Page 1"));
-    assert!(md_content.contains("## Page 5"));
+    assert!(md_content.contains("## Página 1"));
+    assert!(md_content.contains("## Página 5"));
     assert!(md_content.contains("Paperbat Sample"));
 
     // 2. Export to HTML

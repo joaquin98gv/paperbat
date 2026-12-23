@@ -1,11 +1,11 @@
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use pdf_core::{
     CompressOptions, CompressPreset, CropMargins, HeaderFooterConfig, NormalizedRect,
-    add_header_footer_bates, burst_pdf, compare_pdfs, compress_pdf, crop_pages, export_to_docx,
-    export_to_html, export_to_markdown, extract_text, fill_form_fields, images_to_pdf,
-    insert_blank_page, insert_image_on_page, inspect_pdf, list_bookmarks, list_form_fields,
-    merge_pdfs, parse_page_ranges, preflight_audit, render_page_png, sanitize_metadata, split_pdf,
-    summarize_pdf,
+    add_header_footer_bates, add_redact_rect, burst_pdf, compare_pdfs, compress_pdf, crop_pages,
+    export_to_docx, export_to_html, export_to_markdown, export_to_xlsx, extract_text,
+    fill_form_fields, images_to_pdf, insert_blank_page, insert_image_on_page, inspect_pdf,
+    list_bookmarks, list_form_fields, merge_pdfs, ocr_pdf, parse_page_ranges, preflight_audit,
+    redact_text, render_page_png, sanitize_metadata, split_pdf, summarize_pdf,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -543,6 +543,49 @@ fn tool_definitions() -> Value {
             }
         },
         {
+            "name": "pdf_redact",
+            "description": "Permanently remove content from a PDF. With 'texts', removes every occurrence in the whole document (ignoring case and accents), including bookmarks, properties and form values. With 'page' and 'rect', removes what is under an area. The report lists pages without text, which were NOT searched: run pdf_ocr first for those.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input": { "type": "string" },
+                    "output": { "type": "string" },
+                    "texts": { "type": "array", "items": { "type": "string", "minLength": 2 } },
+                    "page": { "type": "integer", "minimum": 1 },
+                    "rect": {
+                        "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4,
+                        "description": "x, y, width, height from the top left corner, as fractions of the page (0 to 1)"
+                    }
+                },
+                "required": ["input", "output"]
+            }
+        },
+        {
+            "name": "pdf_ocr",
+            "description": "Add searchable text to scanned pages. Offline, using the recognizer built into Windows.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input": { "type": "string" },
+                    "output": { "type": "string" },
+                    "language": { "type": "string", "default": "es" }
+                },
+                "required": ["input", "output"]
+            }
+        },
+        {
+            "name": "pdf_export_xlsx",
+            "description": "Export the tables of a PDF to an Excel workbook, one sheet per table.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input": { "type": "string" },
+                    "output": { "type": "string" }
+                },
+                "required": ["input", "output"]
+            }
+        },
+        {
             "name": "pdf_sanitize",
             "description": "Strip hidden /Info dictionary and XMP /Metadata streams for privacy hygiene.",
             "inputSchema": {
@@ -841,6 +884,61 @@ fn dispatch_tool(name: &str, args: &Value, policy: &McpSecurityPolicy) -> Result
             Ok(
                 json!([{ "type": "text", "text": format!("Applied headers/footers/Bates to {count} page(s) -> {}", output.display()) }]),
             )
+        }
+        "pdf_redact" => {
+            let input = policy.check_read_path(&get_str("input")?)?;
+            let output = policy.check_write_file(&get_str("output")?)?;
+            let texts = args.get("texts").and_then(Value::as_array);
+            let rect = args.get("rect").and_then(Value::as_array);
+            let report = match (texts, rect) {
+                (Some(texts), None) => {
+                    let texts = texts
+                        .iter()
+                        .map(|t| t.as_str().map(ToString::to_string))
+                        .collect::<Option<Vec<String>>>()
+                        .ok_or_else(|| "Every entry in 'texts' must be a string".to_string())?;
+                    let report = redact_text(&input, &texts, &output).map_err(|e| e.to_string())?;
+                    serde_json::to_string_pretty(&report).unwrap()
+                }
+                (None, Some(rect)) => {
+                    let page = args
+                        .get("page")
+                        .and_then(Value::as_u64)
+                        .and_then(|p| u32::try_from(p).ok())
+                        .ok_or_else(|| "Missing integer argument 'page'".to_string())?;
+                    let n: Vec<f32> = rect
+                        .iter()
+                        .filter_map(Value::as_f64)
+                        .map(|v| v as f32)
+                        .collect();
+                    let [x, y, width, height] = n[..] else {
+                        return Err("'rect' must have four numbers".to_string());
+                    };
+                    let area = NormalizedRect {
+                        x,
+                        y,
+                        width,
+                        height,
+                    };
+                    add_redact_rect(&input, page, area, &output).map_err(|e| e.to_string())?;
+                    format!("Redacted an area of page {page} at {}", output.display())
+                }
+                _ => return Err("Give either 'texts' or 'page' and 'rect'".to_string()),
+            };
+            Ok(json!([{ "type": "text", "text": report }]))
+        }
+        "pdf_ocr" => {
+            let input = policy.check_read_path(&get_str("input")?)?;
+            let output = policy.check_write_file(&get_str("output")?)?;
+            let language = args.get("language").and_then(Value::as_str).unwrap_or("es");
+            let report = ocr_pdf(&input, language, &output).map_err(|e| e.to_string())?;
+            Ok(json!([{ "type": "text", "text": serde_json::to_string_pretty(&report).unwrap() }]))
+        }
+        "pdf_export_xlsx" => {
+            let input = policy.check_read_path(&get_str("input")?)?;
+            let output = policy.check_write_file(&get_str("output")?)?;
+            let report = export_to_xlsx(&input, &output).map_err(|e| e.to_string())?;
+            Ok(json!([{ "type": "text", "text": serde_json::to_string_pretty(&report).unwrap() }]))
         }
         "pdf_sanitize" => {
             let input = policy.check_read_path(&get_str("input")?)?;
