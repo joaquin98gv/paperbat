@@ -10,6 +10,7 @@ pub mod inspect;
 pub mod organize;
 pub mod pro_tools;
 pub mod protect;
+pub mod redact;
 pub mod render;
 pub mod sign;
 
@@ -72,9 +73,7 @@ pub(crate) fn save_doc_atomic(doc: &mut lopdf::Document, output: &std::path::Pat
     Ok(())
 }
 
-pub use annotate::{
-    RgbColor, add_highlight_rect, add_redact_rect, add_stamp, add_text_annotation, add_watermark,
-};
+pub use annotate::{RgbColor, add_highlight_rect, add_stamp, add_text_annotation, add_watermark};
 pub use compress::{CompressOptions, CompressPreset, CompressionReport, compress_pdf};
 pub use convert::{create_sample_pdf, docx_to_pdf, images_to_pdf};
 pub use edit_in_place::{
@@ -98,6 +97,7 @@ pub use pro_tools::{
     crop_pages, sanitize_metadata, summarize_pdf, update_metadata,
 };
 pub use protect::protect_pdf;
+pub use redact::add_redact_rect;
 pub use render::{
     ImageExportFormat, RenderedPage, export_pages_to_images, render_page_png,
     render_page_png_from_bytes,

@@ -2,6 +2,20 @@
 
 All notable changes to Paperbat are documented in this file.
 
+## Unreleased
+
+### Redaction fixes
+- **All fragments of a line are removed**: only the first operator of a merged text line was deleted; the rest stayed extractable under the box.
+- **Form XObjects are redacted**: text and images drawn through (nested) forms were only covered.
+- **No leftovers in the file**: image data, superseded content streams, form field values (`/V`, XFA), pop-ups, page thumbnails and `/ActualText`-style copies are deleted, even when resource dictionaries are shared between pages.
+- **Fails closed**: if the page cannot be analysed an error is returned instead of drawing a box over intact content.
+- **Correct placement** of the box on rotated or cropped pages.
+
+### Other fixes
+- Adding or editing text, inserting images or numbering pages no longer discards resources inherited from the page tree.
+- Deleting an image also deletes its data.
+- `Cargo.lock` is committed and CI runs on every push and pull request.
+
 ## 1.1.3
 
 ### Direct PDF Text Selection, Open Word (.docx) Files, Resizable Sidebars & UI Polish

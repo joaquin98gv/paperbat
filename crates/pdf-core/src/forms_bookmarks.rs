@@ -44,14 +44,18 @@ pub struct PreflightReport {
 fn decode_pdf_string(bytes: &[u8]) -> String {
     if bytes.len() >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF {
         let u16s: Vec<u16> = bytes[2..]
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|c| u16::from_be_bytes([c[0], c[1]]))
             .collect();
         return String::from_utf16_lossy(&u16s).trim().to_string();
     }
     if bytes.len() >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE {
         let u16s: Vec<u16> = bytes[2..]
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|c| u16::from_le_bytes([c[0], c[1]]))
             .collect();
         return String::from_utf16_lossy(&u16s).trim().to_string();
@@ -164,7 +168,7 @@ fn walk_name_tree(
     if let Ok(names_obj) = dict.get(b"Names")
         && let Some(arr) = resolve_array(doc, names_obj)
     {
-        for pair in arr.chunks_exact(2) {
+        for pair in arr.as_chunks::<2>().0 {
             let key = match &pair[0] {
                 Object::String(b, _) => decode_pdf_string(b),
                 Object::Name(n) => String::from_utf8_lossy(n).to_string(),
@@ -1074,19 +1078,7 @@ pub fn insert_image_on_page(
     };
 
     let img_name = format!("PBImg{}", img_id.0);
-    let existing_res = {
-        let pd = doc.get_object(page_id)?.as_dict()?;
-        match pd.get(b"Resources").ok() {
-            Some(Object::Reference(r)) => doc
-                .get_object(*r)
-                .ok()
-                .and_then(|o| o.as_dict().ok())
-                .cloned(),
-            Some(Object::Dictionary(d)) => Some(d.clone()),
-            _ => None,
-        }
-    };
-    let mut resources = existing_res.unwrap_or_default();
+    let mut resources = crate::edit_in_place::page_resources(&doc, page_id);
     let mut xobjects = match resources.get(b"XObject").ok() {
         Some(Object::Reference(r)) => doc
             .get_object(*r)

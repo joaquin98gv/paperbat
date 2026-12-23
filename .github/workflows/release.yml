@@ -36,7 +36,7 @@ jobs:
       - name: Build paperbat CLI + MCP server
         env:
           RUSTFLAGS: "--remap-path-prefix=${{ github.workspace }}=/paperbat"
-        run: cargo build --release --target ${{ matrix.target }} -p paperbat-cli
+        run: cargo build --locked --release --target ${{ matrix.target }} -p paperbat-cli
       - name: Package CLI archive
         run: |
           mkdir -p assets stage
