@@ -1,7 +1,6 @@
 # Rust
 /target
 **/target
-Cargo.lock
 apps/desktop/src-tauri/gen/
 
 # Release binaries (distributed via GitHub Releases, never committed)
