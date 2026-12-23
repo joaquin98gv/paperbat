@@ -1,3 +1,4 @@
+use crate::page::{begin_overlay, displayed_size, winansi};
 use crate::{NormalizedRect, PdfError, Result};
 use lopdf::{Document, Object, ObjectId, content::Operation, dictionary};
 use serde::{Deserialize, Serialize};
@@ -23,39 +24,6 @@ impl RgbColor {
     }
 }
 
-fn page_dimensions_pt(doc: &Document, page_id: ObjectId) -> (f32, f32) {
-    let mut current = Some(page_id);
-    for _ in 0..16 {
-        let Some(id) = current else { break };
-        let Ok(Object::Dictionary(dict)) = doc.get_object(id) else {
-            break;
-        };
-        if let Ok(mb) = dict.get(b"MediaBox") {
-            let resolved = match mb {
-                Object::Reference(r) => doc.get_object(*r).ok(),
-                other => Some(other),
-            };
-            if let Some(Object::Array(arr)) = resolved
-                && arr.len() == 4
-            {
-                let nums: Vec<f32> = arr
-                    .iter()
-                    .filter_map(|o| match o {
-                        Object::Real(f) => Some(*f as f32),
-                        Object::Integer(i) => Some(*i as f32),
-                        _ => None,
-                    })
-                    .collect();
-                if nums.len() == 4 {
-                    return ((nums[2] - nums[0]).abs(), (nums[3] - nums[1]).abs());
-                }
-            }
-        }
-        current = dict.get(b"Parent").ok().and_then(|p| p.as_reference().ok());
-    }
-    (595.0, 842.0)
-}
-
 fn ensure_helvetica_font(doc: &mut Document, page_id: ObjectId, bold: bool) -> Result<String> {
     let base_font = if bold { "Helvetica-Bold" } else { "Helvetica" };
     let font_key = if bold { "PBHelvB" } else { "PBHelv" };
@@ -63,7 +31,7 @@ fn ensure_helvetica_font(doc: &mut Document, page_id: ObjectId, bold: bool) -> R
     let font_id = doc.add_object(dictionary! {
         "Type" => "Font",
         "Subtype" => "Type1",
-        "BaseFont" => base_font,
+        "BaseFont" => base_font, "Encoding" => "WinAnsiEncoding",
     });
 
     ensure_resource_entry(doc, page_id, b"Font", font_key.as_bytes(), font_id)?;
@@ -136,14 +104,13 @@ pub fn add_text_annotation(
     };
 
     let font_name = ensure_helvetica_font(&mut doc, page_id, false)?;
-    let (page_w, page_h) = page_dimensions_pt(&doc, page_id);
+    let (page_w, page_h) = displayed_size(&doc, page_id);
     let size = font_size.clamp(6.0, 96.0);
     let x_pt = x_norm.clamp(0.0, 0.98) * page_w;
     let mut y_pt = (page_h - (y_norm.clamp(0.0, 0.98) * page_h) - size).max(8.0);
     let c = color.clamp();
 
-    let mut content = doc.get_and_decode_page_content(page_id)?;
-    content.operations.push(Operation::new("q", vec![]));
+    let mut content = begin_overlay(&doc, page_id)?;
     for line in text.lines() {
         content.operations.push(Operation::new("BT", vec![]));
         content.operations.push(Operation::new(
@@ -159,7 +126,7 @@ pub fn add_text_annotation(
             .push(Operation::new("Td", vec![x_pt.into(), y_pt.into()]));
         content
             .operations
-            .push(Operation::new("Tj", vec![Object::string_literal(line)]));
+            .push(Operation::new("Tj", vec![winansi(line)]));
         content.operations.push(Operation::new("ET", vec![]));
         y_pt -= size * 1.28;
     }
@@ -189,15 +156,14 @@ pub fn add_highlight_rect(
     };
 
     let gs_name = ensure_alpha_extgstate(&mut doc, page_id, 0.35)?;
-    let (page_w, page_h) = page_dimensions_pt(&doc, page_id);
+    let (page_w, page_h) = displayed_size(&doc, page_id);
     let w_pt = rect.width.clamp(0.01, 1.0) * page_w;
     let h_pt = rect.height.clamp(0.01, 1.0) * page_h;
     let x_pt = rect.x.clamp(0.0, 1.0) * page_w;
     let y_pt = (page_h - (rect.y.clamp(0.0, 1.0) * page_h) - h_pt).max(0.0);
     let c = color.clamp();
 
-    let mut content = doc.get_and_decode_page_content(page_id)?;
-    content.operations.push(Operation::new("q", vec![]));
+    let mut content = begin_overlay(&doc, page_id)?;
     content.operations.push(Operation::new(
         "gs",
         vec![Object::Name(gs_name.into_bytes())],
@@ -325,7 +291,7 @@ pub fn add_stamp(
     let gs_wash = ensure_alpha_extgstate(&mut doc, page_id, 0.08)?;
     let gs_grain = ensure_alpha_extgstate(&mut doc, page_id, 0.42)?;
 
-    let (page_w, page_h) = page_dimensions_pt(&doc, page_id);
+    let (page_w, page_h) = displayed_size(&doc, page_id);
     let w_pt = (rect.width.clamp(0.14, 0.8) * page_w).max(118.0);
     let h_pt = (rect.height.clamp(0.055, 0.3) * page_h).max(46.0);
     let x_pt = rect.x.clamp(0.0, 1.0) * page_w;
@@ -360,10 +326,9 @@ pub fn add_stamp(
     let rule_y = sub_y + sub_size * 1.15;
     let top_rule_y = inner_hh - sub_size * 0.95;
 
-    let mut content = doc.get_and_decode_page_content(page_id)?;
+    let mut content = begin_overlay(&doc, page_id)?;
     let ops = &mut content.operations;
 
-    ops.push(Operation::new("q", vec![]));
     // Transform into stamp local coordinates (origin at center, rotated -6.5 deg)
     ops.push(Operation::new(
         "cm",
@@ -447,7 +412,7 @@ pub fn add_stamp(
     ));
     ops.push(Operation::new("Tc", vec![0.8.into()]));
     ops.push(Operation::new("Td", vec![text_x.into(), text_y.into()]));
-    ops.push(Operation::new("Tj", vec![Object::string_literal(clean)]));
+    ops.push(Operation::new("Tj", vec![winansi(clean)]));
     ops.push(Operation::new("ET", vec![]));
 
     // 4. Lower band subtitle
@@ -458,7 +423,7 @@ pub fn add_stamp(
     ));
     ops.push(Operation::new("Tc", vec![0.6.into()]));
     ops.push(Operation::new("Td", vec![sub_x.into(), sub_y.into()]));
-    ops.push(Operation::new("Tj", vec![Object::string_literal(sub_text)]));
+    ops.push(Operation::new("Tj", vec![winansi(sub_text)]));
     ops.push(Operation::new("ET", vec![]));
 
     // 5. Subtle organic rubber-ink distressed micro-flecks (deterministic LCG, zero external deps)
@@ -522,14 +487,13 @@ pub fn add_watermark(
     for page_id in page_ids {
         let font_name = ensure_helvetica_font(&mut doc, page_id, true)?;
         let gs_name = ensure_alpha_extgstate(&mut doc, page_id, alpha)?;
-        let (page_w, page_h) = page_dimensions_pt(&doc, page_id);
+        let (page_w, page_h) = displayed_size(&doc, page_id);
 
-        let approx_w = clean.len() as f32 * size * 0.55;
+        let approx_w = clean.chars().count() as f32 * size * 0.55;
         let cx = page_w * 0.5 - (approx_w * cos45) * 0.5;
         let cy = page_h * 0.5 - (approx_w * sin45) * 0.5;
 
-        let mut content = doc.get_and_decode_page_content(page_id)?;
-        content.operations.push(Operation::new("q", vec![]));
+        let mut content = begin_overlay(&doc, page_id)?;
         content.operations.push(Operation::new(
             "gs",
             vec![Object::Name(gs_name.into_bytes())],
@@ -556,7 +520,7 @@ pub fn add_watermark(
         ));
         content
             .operations
-            .push(Operation::new("Tj", vec![Object::string_literal(clean)]));
+            .push(Operation::new("Tj", vec![winansi(clean)]));
         content.operations.push(Operation::new("ET", vec![]));
         content.operations.push(Operation::new("Q", vec![]));
 
