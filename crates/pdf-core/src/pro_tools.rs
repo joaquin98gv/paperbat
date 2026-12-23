@@ -105,19 +105,7 @@ fn ensure_font(doc: &mut Document, page_id: ObjectId, bold: bool) -> Result<Stri
         "BaseFont" => base,
     });
 
-    let res_obj = {
-        let page_dict = doc.get_object(page_id)?.as_dict()?;
-        match page_dict.get(b"Resources").ok() {
-            Some(Object::Reference(r)) => doc
-                .get_object(*r)
-                .ok()
-                .and_then(|o| o.as_dict().ok())
-                .cloned(),
-            Some(Object::Dictionary(d)) => Some(d.clone()),
-            _ => None,
-        }
-    };
-    let mut resources = res_obj.unwrap_or_default();
+    let mut resources = crate::edit_in_place::page_resources(doc, page_id);
     let mut fonts = match resources.get(b"Font").ok() {
         Some(Object::Reference(r)) => doc
             .get_object(*r)
