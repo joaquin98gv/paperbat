@@ -3,8 +3,10 @@
 pub mod annotate;
 pub mod compress;
 pub mod convert;
+mod document;
 pub mod edit_in_place;
 pub mod export_docs;
+mod field_appearance;
 pub mod forms_bookmarks;
 pub mod inspect;
 pub mod organize;

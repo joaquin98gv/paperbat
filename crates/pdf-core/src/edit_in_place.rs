@@ -1,3 +1,4 @@
+use crate::page::{displayed_size, overlay_on, user_to_displayed};
 use crate::{PdfError, Result, RgbColor};
 use image::{ColorType, codecs::jpeg::JpegEncoder};
 use lopdf::{
@@ -23,7 +24,7 @@ pub struct EditableTextBlock {
     pub y: f32,
     pub width: f32,
     pub height: f32,
-    /// Raw PDF points (bottom-left origin) for exact in-place rewriting
+    /// Points on the displayed page (bottom-left origin) for exact in-place rewriting
     pub pdf_x: f32,
     pub pdf_y: f32,
     pub font_name: String,
@@ -852,6 +853,7 @@ struct RawTextRun {
     descent: f32,
     eff_size: f32,
     angle_deg: f32,
+    origin: (f32, f32),
     font_name: String,
     font_family: String,
     is_bold: bool,
@@ -876,6 +878,20 @@ struct MergedLineBlock {
     is_italic: bool,
     color: RgbColor,
     dominant_chars: usize,
+    /// Baseline angle and start of the first run, to rewrite tilted text where it was
+    angle_deg: f32,
+    origin: (f32, f32),
+}
+
+impl MergedLineBlock {
+    /// Where to write a replacement: the left end of a level line, or the start of a tilted one.
+    fn start(&self) -> (f32, f32) {
+        if self.angle_deg.abs() < 2.0 {
+            (self.x0, self.y_baseline)
+        } else {
+            self.origin
+        }
+    }
 }
 
 fn inspect_page_internal(
@@ -883,15 +899,10 @@ fn inspect_page_internal(
     page_id: ObjectId,
     page_1based: u32,
 ) -> Result<(PageEditableContent, Vec<MergedLineBlock>)> {
-    let vb = page_visible_box(doc, page_id);
-    let rotation = page_rotation(doc, page_id);
-    let raw_w = (vb[2] - vb[0]).abs().max(1.0);
-    let raw_h = (vb[3] - vb[1]).abs().max(1.0);
-    let (page_w, page_h) = if rotation == 90 || rotation == 270 {
-        (raw_h, raw_w)
-    } else {
-        (raw_w, raw_h)
-    };
+    // Everything is measured in displayed page space: cropped, rotated, origin at bottom-left.
+    let (page_w, page_h) = displayed_size(doc, page_id);
+    let vb = [0.0, 0.0, page_w, page_h];
+    let rotation = 0;
 
     // Collect page font encodings and exact glyph width tables
     let fonts_map = doc.get_page_fonts(page_id).unwrap_or_default();
@@ -949,7 +960,10 @@ fn inspect_page_internal(
     let content_bytes = doc.get_page_content(page_id);
     let content = Content::decode(&content_bytes)?;
 
-    let mut gs = GraphicsState::default();
+    let mut gs = GraphicsState {
+        ctm: user_to_displayed(doc, page_id),
+        ..Default::default()
+    };
     let mut gs_stack: Vec<GraphicsState> = Vec::new();
     let mut tm: [f32; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
     let mut tlm: [f32; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
@@ -1135,6 +1149,7 @@ fn inspect_page_internal(
                         descent: eff_size * metrics.descent_em,
                         eff_size,
                         angle_deg,
+                        origin: (px0, py0),
                         font_name: metrics.base_name.clone(),
                         font_family: metrics.family.clone(),
                         is_bold: metrics.is_bold,
@@ -1293,6 +1308,8 @@ fn inspect_page_internal(
                 is_italic: run.is_italic,
                 color: run.color,
                 dominant_chars: run_chars,
+                angle_deg: run.angle_deg,
+                origin: run.origin,
             });
         }
 
@@ -1465,8 +1482,8 @@ fn append_replacement_text_ops(
     ops: &mut Vec<Operation>,
     font_key: &str,
     size: f32,
-    px: f32,
-    py: f32,
+    (px, py): (f32, f32),
+    angle_deg: f32,
     color: RgbColor,
     new_text: &str,
 ) {
@@ -1484,7 +1501,11 @@ fn append_replacement_text_ops(
         vec![Object::Name(font_key.as_bytes().to_vec()), size.into()],
     ));
     ops.push(Operation::new("TL", vec![line_leading.into()]));
-    ops.push(Operation::new("Td", vec![px.into(), py.into()]));
+    let (sin, cos) = angle_deg.to_radians().sin_cos();
+    ops.push(Operation::new(
+        "Tm",
+        [cos, sin, -sin, cos, px, py].map(Object::from).to_vec(),
+    ));
 
     for (line_idx, line) in lines.iter().enumerate() {
         if line_idx > 0 {
@@ -1529,9 +1550,7 @@ pub fn edit_text_block_in_place(
         });
     };
 
-    let vb = page_visible_box(&doc, page_id);
-    let page_w = (vb[2] - vb[0]).abs().max(1.0);
-    let page_h = (vb[3] - vb[1]).abs().max(1.0);
+    let (page_w, page_h) = displayed_size(&doc, page_id);
 
     let (_, merged_lines) = inspect_page_internal(&doc, page_id, page_1based)?;
     let target_block = merged_lines
@@ -1543,6 +1562,7 @@ pub fn edit_text_block_in_place(
 
     let mut content = doc.get_and_decode_page_content(page_id)?;
     blank_text_operations(&mut content.operations, &target_block.op_indices)?;
+    let mut content = overlay_on(&doc, page_id, content.operations);
 
     if !new_text.trim().is_empty() {
         let font_key = ensure_edit_standard_font(
@@ -1555,13 +1575,14 @@ pub fn edit_text_block_in_place(
         let size = new_font_size
             .unwrap_or(target_block.eff_size)
             .clamp(4.0, 144.0);
+        let start = target_block.start();
         let px = match new_x_norm {
-            Some(nx) => vb[0] + nx.clamp(0.0, 0.98) * page_w,
-            None => target_block.x0,
+            Some(nx) => nx.clamp(0.0, 0.98) * page_w,
+            None => start.0,
         };
         let py = match new_y_norm {
-            Some(ny) => vb[1] + (page_h - ny.clamp(0.0, 0.98) * page_h - size * 0.88).max(4.0),
-            None => target_block.y_baseline,
+            Some(ny) => (page_h - ny.clamp(0.0, 0.98) * page_h - size * 0.88).max(4.0),
+            None => start.1,
         };
         let color = new_color.map(RgbColor::clamp).unwrap_or(target_block.color);
 
@@ -1569,13 +1590,14 @@ pub fn edit_text_block_in_place(
             &mut content.operations,
             &font_key,
             size,
-            px,
-            py,
+            (px, py),
+            target_block.angle_deg,
             color,
             new_text,
         );
     }
 
+    content.operations.push(Operation::new("Q", vec![]));
     doc.change_page_content(page_id, content.encode()?)?;
     crate::save_doc_atomic(&mut doc, output)?;
     Ok(())
@@ -1644,6 +1666,7 @@ pub fn find_and_replace_text(
 
         let mut content = doc.get_and_decode_page_content(page_id)?;
         let mut page_hits = 0usize;
+        let mut rewritten = Vec::new();
         for lb in matching {
             let occ = lb.text.matches(find).count();
             if occ == 0 {
@@ -1662,11 +1685,11 @@ pub fn find_and_replace_text(
                     lb.is_italic,
                 )?;
                 append_replacement_text_ops(
-                    &mut content.operations,
+                    &mut rewritten,
                     &font_key,
                     lb.eff_size.clamp(4.0, 144.0),
-                    lb.x0,
-                    lb.y_baseline,
+                    lb.start(),
+                    lb.angle_deg,
                     lb.color,
                     &updated,
                 );
@@ -1675,6 +1698,9 @@ pub fn find_and_replace_text(
         }
 
         if page_hits > 0 {
+            let mut content = overlay_on(&doc, page_id, content.operations);
+            content.operations.extend(rewritten);
+            content.operations.push(Operation::new("Q", vec![]));
             doc.change_page_content(page_id, content.encode()?)?;
             replaced += page_hits;
         }
