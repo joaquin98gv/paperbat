@@ -1413,7 +1413,7 @@ fn ensure_edit_standard_font(
 }
 
 /// Encode UTF-8 text cleanly into WinAnsi (Windows-1252) bytes for Standard-14 Type1 fonts.
-fn encode_winansi_bytes(text: &str) -> Vec<u8> {
+pub(crate) fn encode_winansi_bytes(text: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(text.len());
     for ch in text.chars() {
         let b = match ch {

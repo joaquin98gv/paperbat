@@ -12,6 +12,12 @@ All notable changes to Paperbat are documented in this file.
 - **Correct placement** of the box on rotated or cropped pages.
 
 ### Other fixes
+- Merging PDFs no longer loses page size, rotation, crop or fonts stored in the page tree, nor overwrites the first objects of the first file.
+- Splitting, reordering and inserting pages keep inherited rotation and crop.
+- Accented text is written correctly in added text, stamps, watermarks, headers, notes, properties, form fields and opened Word files.
+- Text, highlights, ink, notes, stamps, signatures, images and crop margins land where they were placed on rotated or cropped pages.
+- Checkboxes and radio buttons use the state names defined by the form.
+- Compression leaves CMYK and custom `/Decode` images untouched and writes its output atomically.
 - Adding or editing text, inserting images or numbering pages no longer discards resources inherited from the page tree.
 - Deleting an image also deletes its data.
 - `Cargo.lock` is committed and CI runs on every push and pull request.

@@ -8,6 +8,7 @@ pub mod export_docs;
 pub mod forms_bookmarks;
 pub mod inspect;
 pub mod organize;
+mod page;
 pub mod pro_tools;
 pub mod protect;
 pub mod redact;
@@ -47,6 +48,14 @@ static ATOMIC_SAVE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::Atomic
 /// Save a `lopdf::Document` atomically via a sibling temporary file + rename so an I/O error
 /// or in-place overwrite (`input == output`) can never truncate or corrupt the target PDF.
 pub(crate) fn save_doc_atomic(doc: &mut lopdf::Document, output: &std::path::Path) -> Result<()> {
+    write_atomic(output, |file| Ok(doc.save_to(file)?))
+}
+
+/// Write a file through a sibling temporary file that replaces it only on success.
+pub(crate) fn write_atomic(
+    output: &std::path::Path,
+    write: impl FnOnce(&mut std::fs::File) -> Result<()>,
+) -> Result<()> {
     let parent = output
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -56,7 +65,7 @@ pub(crate) fn save_doc_atomic(doc: &mut lopdf::Document, output: &std::path::Pat
 
     let write_res = (|| -> Result<()> {
         let mut file = std::fs::File::create(&tmp)?;
-        doc.save_to(&mut file)?;
+        write(&mut file)?;
         std::io::Write::flush(&mut file)?;
         Ok(())
     })();

@@ -181,6 +181,7 @@ impl Scrubber<'_> {
             }
         }
         let default_font = FontMetrics::default();
+        let graphics_states = sub_dict(doc, resources, b"ExtGState");
         let mut xobjects = sub_dict(doc, resources, b"XObject");
         let mut dropped_names: HashSet<Vec<u8>> = HashSet::new();
 
@@ -221,6 +222,23 @@ impl Scrubber<'_> {
                     }
                     if let Some(size) = n.last() {
                         st.size = *size;
+                    }
+                }
+                // An ExtGState may select the font by reference, bypassing /Font names.
+                "gs" => {
+                    let state = op.operands.first().and_then(|o| o.as_name().ok());
+                    if let Some(name) = state
+                        && let Some(Ok(font)) = sub_dict(doc, &graphics_states, name)
+                            .get(b"Font")
+                            .ok()
+                            .and_then(|o| resolve_obj(doc, o))
+                            .map(Object::as_array)
+                        && let [font, size] = font.as_slice()
+                        && let Some(Ok(dict)) = resolve_obj(doc, font).map(Object::as_dict)
+                    {
+                        st.font = [b"\0gs ", name].concat();
+                        st.size = num_from_obj(size).unwrap_or(st.size);
+                        fonts.insert(st.font.clone(), FontMetrics::from_dict(doc, dict, "gs"));
                     }
                 }
                 "Tc" => st.tc = n.first().copied().unwrap_or(st.tc),
