@@ -1,11 +1,13 @@
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use pdf_core::{
-    CompressOptions, CompressPreset, CropMargins, HeaderFooterConfig, NormalizedRect,
-    add_header_footer_bates, add_redact_rect, burst_pdf, compare_pdfs, compress_pdf, crop_pages,
-    export_to_docx, export_to_html, export_to_markdown, export_to_xlsx, extract_text,
-    fill_form_fields, images_to_pdf, insert_blank_page, insert_image_on_page, inspect_pdf,
-    list_bookmarks, list_form_fields, merge_pdfs, ocr_pdf, parse_page_ranges, preflight_audit,
-    redact_text, render_page_png, sanitize_metadata, split_pdf, summarize_pdf,
+    AccessibilityOptions, CompressOptions, CompressPreset, CropMargins, HeaderFooterConfig,
+    NormalizedRect, add_header_footer_bates, add_redact_rect, burst_pdf, check_accessibility,
+    compare_pdfs, compress_pdf, convert_to_pdfa, crop_pages, export_to_docx, export_to_html,
+    export_to_markdown, export_to_pptx, export_to_xlsx, extract_text, fill_form_fields,
+    images_to_pdf, insert_blank_page, insert_image_on_page, inspect_pdf, list_bookmarks,
+    list_comments, list_form_fields, list_links, list_signatures, make_accessible, merge_pdfs,
+    ocr_pdf, office_to_pdf, parse_page_ranges, preflight_audit, redact_text, render_page_png,
+    sanitize_metadata, split_pdf, summarize_pdf,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -25,6 +27,10 @@ const READ_ONLY_TOOLS: &[&str] = &[
     "pdf_preflight",
     "pdf_compare",
     "pdf_summary",
+    "pdf_comments",
+    "pdf_links",
+    "pdf_signatures",
+    "pdf_check_accessibility",
 ];
 
 /// Access-control policy for the opt-in stdio MCP server.
@@ -586,6 +592,101 @@ fn tool_definitions() -> Value {
             }
         },
         {
+            "name": "pdf_comments",
+            "description": "List the comments of a PDF with their author, date, page and replies.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string" }
+                },
+                "required": ["path"]
+            }
+        },
+        {
+            "name": "pdf_links",
+            "description": "List the links of each page: web addresses and pages of the document.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string" }
+                },
+                "required": ["path"]
+            }
+        },
+        {
+            "name": "pdf_signatures",
+            "description": "Check the digital signatures of a PDF: who signed, when, whether the signed content is unchanged and whether Windows trusts the issuer.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string" }
+                },
+                "required": ["path"]
+            }
+        },
+        {
+            "name": "pdf_check_accessibility",
+            "description": "Tell what a PDF lacks to be read aloud by a screen reader: structure, title, language, and pictures without a description.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string" }
+                },
+                "required": ["path"]
+            }
+        },
+        {
+            "name": "pdf_make_accessible",
+            "description": "Prepare a PDF for screen readers: structure, title, language and picture descriptions, given in the order of pdf_check_accessibility.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input": { "type": "string" },
+                    "output": { "type": "string" },
+                    "title": { "type": "string" },
+                    "language": { "type": "string", "default": "es" },
+                    "descriptions": { "type": "array", "items": { "type": "string" } }
+                },
+                "required": ["input", "output", "title"]
+            }
+        },
+        {
+            "name": "pdf_convert_pdfa",
+            "description": "Convert a PDF to PDF/A-2b for long-term archiving. The report lists what had to be removed and the pages that became an image. Digital signatures are lost.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input": { "type": "string" },
+                    "output": { "type": "string" }
+                },
+                "required": ["input", "output"]
+            }
+        },
+        {
+            "name": "pdf_export_pptx",
+            "description": "Export a PDF to a PowerPoint presentation with editable text.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input": { "type": "string" },
+                    "output": { "type": "string" }
+                },
+                "required": ["input", "output"]
+            }
+        },
+        {
+            "name": "pdf_from_office",
+            "description": "Convert a Word (.docx), Excel (.xlsx) or PowerPoint (.pptx) file into a PDF.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input": { "type": "string" },
+                    "output": { "type": "string" }
+                },
+                "required": ["input", "output"]
+            }
+        },
+        {
             "name": "pdf_sanitize",
             "description": "Strip hidden /Info dictionary and XMP /Metadata streams for privacy hygiene.",
             "inputSchema": {
@@ -940,6 +1041,70 @@ fn dispatch_tool(name: &str, args: &Value, policy: &McpSecurityPolicy) -> Result
             let output = policy.check_write_file(&get_str("output")?)?;
             let report = export_to_xlsx(&input, &output).map_err(|e| e.to_string())?;
             Ok(json!([{ "type": "text", "text": serde_json::to_string_pretty(&report).unwrap() }]))
+        }
+        "pdf_comments" => {
+            let path = policy.check_read_path(&get_str("path")?)?;
+            let found = list_comments(&path).map_err(|e| e.to_string())?;
+            Ok(json!([{ "type": "text", "text": serde_json::to_string_pretty(&found).unwrap() }]))
+        }
+        "pdf_links" => {
+            let path = policy.check_read_path(&get_str("path")?)?;
+            let found = list_links(&path).map_err(|e| e.to_string())?;
+            Ok(json!([{ "type": "text", "text": serde_json::to_string_pretty(&found).unwrap() }]))
+        }
+        "pdf_signatures" => {
+            let path = policy.check_read_path(&get_str("path")?)?;
+            let found = list_signatures(&path).map_err(|e| e.to_string())?;
+            Ok(json!([{ "type": "text", "text": serde_json::to_string_pretty(&found).unwrap() }]))
+        }
+        "pdf_check_accessibility" => {
+            let path = policy.check_read_path(&get_str("path")?)?;
+            let found = check_accessibility(&path).map_err(|e| e.to_string())?;
+            Ok(json!([{ "type": "text", "text": serde_json::to_string_pretty(&found).unwrap() }]))
+        }
+        "pdf_make_accessible" => {
+            let input = policy.check_read_path(&get_str("input")?)?;
+            let output = policy.check_write_file(&get_str("output")?)?;
+            let texts = args.get("descriptions").and_then(Value::as_array);
+            let options = AccessibilityOptions {
+                title: get_str("title")?,
+                language: args
+                    .get("language")
+                    .and_then(Value::as_str)
+                    .unwrap_or("es")
+                    .to_string(),
+                descriptions: texts
+                    .into_iter()
+                    .flatten()
+                    .map(|t| t.as_str().unwrap_or_default().to_string())
+                    .collect(),
+            };
+            make_accessible(&input, &options, &output).map_err(|e| e.to_string())?;
+            Ok(
+                json!([{ "type": "text", "text": format!("Prepared for screen readers -> {}", output.display()) }]),
+            )
+        }
+        "pdf_convert_pdfa" => {
+            let input = policy.check_read_path(&get_str("input")?)?;
+            let output = policy.check_write_file(&get_str("output")?)?;
+            let report = convert_to_pdfa(&input, &output).map_err(|e| e.to_string())?;
+            Ok(json!([{ "type": "text", "text": serde_json::to_string_pretty(&report).unwrap() }]))
+        }
+        "pdf_export_pptx" => {
+            let input = policy.check_read_path(&get_str("input")?)?;
+            let output = policy.check_write_file(&get_str("output")?)?;
+            let slides = export_to_pptx(&input, &output).map_err(|e| e.to_string())?;
+            Ok(
+                json!([{ "type": "text", "text": format!("Exported {slides} slide(s) -> {}", output.display()) }]),
+            )
+        }
+        "pdf_from_office" => {
+            let input = policy.check_read_path(&get_str("input")?)?;
+            let output = policy.check_write_file(&get_str("output")?)?;
+            let pages = office_to_pdf(&input, &output).map_err(|e| e.to_string())?;
+            Ok(
+                json!([{ "type": "text", "text": format!("Converted into {pages} page(s) -> {}", output.display()) }]),
+            )
         }
         "pdf_sanitize" => {
             let input = policy.check_read_path(&get_str("input")?)?;

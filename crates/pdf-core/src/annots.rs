@@ -196,7 +196,7 @@ pub fn safe_uri(uri: &str) -> Option<String> {
 }
 
 /// `D:20260102030405-04'00'` as `2026-01-02T03:04:05-04:00`.
-fn iso_date(raw: &str) -> Option<String> {
+pub(crate) fn iso_date(raw: &str) -> Option<String> {
     let raw = raw.strip_prefix("D:").unwrap_or(raw);
     let digits: String = raw.chars().take_while(char::is_ascii_digit).collect();
     if digits.len() < 8 {
@@ -232,7 +232,13 @@ pub(crate) fn utc_now() -> (i64, u32, u32, u32, u32, u32) {
         .map(|d| d.as_secs() as i64)
         .unwrap_or_default();
     let (days, rest) = (secs.div_euclid(86_400), secs.rem_euclid(86_400) as u32);
-    // Days to civil date, counting years from March so that the leap day comes last
+    let (year, month, day) = civil_date(days);
+    (year, month, day, rest / 3600, rest / 60 % 60, rest % 60)
+}
+
+/// Year, month and day of a number of days since 1970, before it too.
+pub(crate) fn civil_date(days: i64) -> (i64, u32, u32) {
+    // Counting years from March, the leap day comes last
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
@@ -242,7 +248,7 @@ pub(crate) fn utc_now() -> (i64, u32, u32, u32, u32, u32) {
     let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
     let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
     let year = yoe + era * 400 + i64::from(month <= 2);
-    (year, month, day, rest / 3600, rest / 60 % 60, rest % 60)
+    (year, month, day)
 }
 
 pub(crate) fn pdf_date_now() -> Object {

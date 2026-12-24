@@ -25,6 +25,20 @@ pub struct FormFieldInfo {
     pub field_type: String,
     pub value: String,
     pub read_only: bool,
+    #[serde(default)]
+    pub multiline: bool,
+    /// What it can be set to: the choices of a list, or the states of a button besides `Off`
+    #[serde(default)]
+    pub options: Vec<FormFieldOption>,
+    /// Page of its first box
+    #[serde(default)]
+    pub page_number: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FormFieldOption {
+    pub value: String,
+    pub label: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -337,6 +351,7 @@ struct DiscoveredField {
     field_type: String,
     value: String,
     read_only: bool,
+    multiline: bool,
 }
 
 fn field_type_label(raw_ft: &str) -> String {
@@ -461,6 +476,7 @@ fn walk_form_field(
         full_name,
         partial_name: partial,
         field_type: field_type_label(&raw_ft),
+        multiline: raw_ft == "Tx" && ff & (1 << 12) != 0,
         raw_ft,
         value,
         read_only,
@@ -496,15 +512,99 @@ fn discover_form_fields(doc: &Document) -> Vec<DiscoveredField> {
 pub fn list_form_fields(path: &Path) -> Result<Vec<FormFieldInfo>> {
     let doc = Document::load(path)?;
     let discovered = discover_form_fields(&doc);
+    let mut page_of = HashMap::new();
+    for (number, page_id) in doc.get_pages() {
+        for annot in crate::annots::annots_of(&doc, page_id) {
+            if let Ok(id) = annot.as_reference() {
+                page_of.insert(id, number);
+            }
+        }
+    }
     Ok(discovered
         .into_iter()
         .map(|f| FormFieldInfo {
+            options: field_options(&doc, &f),
+            page_number: f
+                .object_id
+                .iter()
+                .chain(&f.widget_kid_ids)
+                .find_map(|id| page_of.get(id).copied()),
             name: f.full_name,
             field_type: f.field_type,
             value: f.value,
             read_only: f.read_only,
+            multiline: f.multiline,
         })
         .collect())
+}
+
+fn field_options(doc: &Document, field: &DiscoveredField) -> Vec<FormFieldOption> {
+    let text = |o: &Object| match resolve_obj(doc, o) {
+        Some(Object::String(bytes, _)) => Some(decode_pdf_string(bytes)),
+        _ => None,
+    };
+    let dict = |id: &ObjectId| doc.get_dictionary(*id).ok();
+    match field.raw_ft.as_str() {
+        "Ch" => field
+            .object_id
+            .as_ref()
+            .and_then(dict)
+            .and_then(|d| resolve_array(doc, d.get(b"Opt").ok()?))
+            .into_iter()
+            .flatten()
+            .filter_map(|option| {
+                // Either the text, or what is stored and what is shown
+                if let Some(pair) = resolve_array(doc, option) {
+                    let value = text(pair.first()?)?;
+                    let label = pair.get(1).and_then(text).unwrap_or_else(|| value.clone());
+                    return Some(FormFieldOption { value, label });
+                }
+                let value = text(option)?;
+                Some(FormFieldOption {
+                    label: value.clone(),
+                    value,
+                })
+            })
+            .collect(),
+        "Btn" => {
+            let mut options: Vec<FormFieldOption> = Vec::new();
+            for widget in field.object_id.iter().chain(&field.widget_kid_ids) {
+                let Some(widget) = dict(widget) else {
+                    continue;
+                };
+                let label = widget.get(b"TU").ok().and_then(text);
+                for state in on_states(doc, widget) {
+                    let value = String::from_utf8_lossy(&state).into_owned();
+                    if options.iter().all(|o| o.value != value) {
+                        let label = label.clone().unwrap_or_else(|| value.clone());
+                        options.push(FormFieldOption { value, label });
+                    }
+                }
+            }
+            options
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// A field and its boxes, for the code that changes the form itself.
+pub(crate) struct FieldRef {
+    pub(crate) name: String,
+    pub(crate) id: ObjectId,
+    pub(crate) widgets: Vec<ObjectId>,
+}
+
+pub(crate) fn list_fields(doc: &Document) -> Vec<FieldRef> {
+    discover_form_fields(doc)
+        .into_iter()
+        .filter_map(|f| {
+            Some(FieldRef {
+                id: f.object_id?,
+                name: f.full_name,
+                widgets: f.widget_kid_ids,
+            })
+        })
+        .collect()
 }
 
 /// Fill matching `/AcroForm` fields (text, choice, button) and set `/NeedAppearances true`
@@ -620,7 +720,7 @@ fn font_descriptor_has_program(doc: &Document, desc_obj: &Object) -> bool {
     desc.has(b"FontFile") || desc.has(b"FontFile2") || desc.has(b"FontFile3")
 }
 
-fn is_font_embedded(doc: &Document, font_dict: &Dictionary) -> bool {
+pub(crate) fn is_font_embedded(doc: &Document, font_dict: &Dictionary) -> bool {
     let subtype = font_dict
         .get(b"Subtype")
         .ok()

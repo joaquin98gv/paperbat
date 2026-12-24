@@ -8,7 +8,7 @@ members = [
 exclude = ["apps/desktop/src-ui"]
 
 [workspace.package]
-version = "1.1.5"
+version = "1.2.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/joaquin98gv/quinti"
@@ -54,3 +54,15 @@ opt-level = 3
 # Enlarging scans in the tests takes minutes without optimization
 [profile.dev.package.image]
 opt-level = 3
+# So are the keys of digital signatures
+[profile.dev.package.rsa]
+opt-level = 3
+[profile.dev.package.crypto-bigint]
+opt-level = 3
+
+# Resizing and drawing pages takes minutes in the tests without optimizations.
+[profile.dev.package.pdf-core]
+opt-level = 2
+
+[profile.dev.package."*"]
+opt-level = 1

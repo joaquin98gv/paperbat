@@ -27,6 +27,11 @@ const FULL_DENSITY: f32 = 4.0;
 const ENLARGED_DENSITY: f32 = 5.75;
 const MAX_ENLARGE: f32 = 3.0;
 
+/// Small letters are read several times, each one a little different, and the reading that
+/// repeats the most is kept: size of the image, relative to the enlarged one, and whether its
+/// edges are sharpened.
+const READINGS: [(f32, bool); 3] = [(1.0, false), (0.83, true), (0.83, false)];
+
 /// The images of a page that can hold text, cut to the page and with overlapping ones joined:
 /// some programs slice a picture into strips, and a line of text may fall between two.
 fn image_areas(images: &[DrawnImage], page_w: f32, page_h: f32) -> Vec<Rect> {
@@ -201,6 +206,153 @@ mod engine {
     }
 }
 
+/// A recognized word, in displayed page space.
+#[derive(Debug, Clone)]
+struct Reading {
+    text: String,
+    area: Rect,
+    /// Start of the baseline
+    origin: (f32, f32),
+    width: f32,
+    size: f32,
+    /// Clockwise, in degrees
+    angle: f32,
+}
+
+/// Where the image that was read is on the page.
+struct Place {
+    left: f32,
+    top: f32,
+    /// Points per pixel
+    scale: f32,
+    page_h: f32,
+}
+
+fn readings(found: &Recognized, image: &image::RgbaImage, at: &Place) -> Vec<Reading> {
+    let (iw, ih) = (image.width() as f32, image.height() as f32);
+    let (sin, cos) = found.angle.to_radians().sin_cos();
+    // From the deskewed image to the displayed page: turn around the centre and flip.
+    let place = |x: f32, y: f32| {
+        let (dx, dy) = (x - iw / 2.0, y - ih / 2.0);
+        (
+            (at.left + iw / 2.0 + dx * cos - dy * sin) * at.scale,
+            at.page_h - (at.top + ih / 2.0 + dx * sin + dy * cos) * at.scale,
+        )
+    };
+    let mut out = Vec::new();
+    for line in &found.lines {
+        let top = line.words.iter().map(|w| w.y).fold(f32::MAX, f32::min);
+        let bottom = line.words.iter().map(|w| w.y + w.h).fold(0.0, f32::max);
+        // The letter box (0.88 em above the baseline, 0.22 below) matches the line height.
+        let size = ((bottom - top) * at.scale / 1.1).max(1.0);
+        for word in &line.words {
+            let origin = place(word.x, bottom - 0.22 * size / at.scale);
+            let (x, y) = origin;
+            let (x1, y1) = place(word.x + word.w, top);
+            out.push(Reading {
+                text: word.text.clone(),
+                area: [x.min(x1), y.min(y1), x.max(x1), y.max(y1)],
+                origin,
+                width: word.w * at.scale,
+                size,
+                angle: found.angle,
+            });
+        }
+    }
+    out
+}
+
+/// Whether two readings are of the same place.
+fn is_same_place(a: Rect, b: Rect) -> bool {
+    let common = |i: usize| a[i + 2].min(b[i + 2]) - a[i].max(b[i]);
+    let least = |i: usize| (a[i + 2] - a[i]).min(b[i + 2] - b[i]);
+    common(1) > least(1) * 0.4 && common(0) > least(0) * 0.25
+}
+
+/// Signs that seldom appear in a text, and digits stuck to letters: likely mistakes.
+fn oddities(text: &str) -> usize {
+    let strange = text
+        .chars()
+        .filter(|c| !c.is_alphanumeric() && !" .,-@/()%:$#".contains(*c))
+        .count();
+    let mixed = text
+        .chars()
+        .zip(text.chars().skip(1))
+        .filter(|(a, b)| {
+            a.is_alphanumeric() && b.is_alphanumeric() && a.is_numeric() != b.is_numeric()
+        })
+        .count();
+    strange + mixed
+}
+
+/// The most repeated reading of each place; when they all differ, the cleanest one.
+fn agree(several: Vec<Vec<Reading>>) -> Vec<Reading> {
+    let all: Vec<(usize, Reading)> = several
+        .into_iter()
+        .enumerate()
+        .flat_map(|(pass, words)| words.into_iter().map(move |w| (pass, w)))
+        .collect();
+    // Words of a pass may be split differently in another, so places are joined in groups
+    let mut group: Vec<usize> = (0..all.len()).collect();
+    for i in 0..all.len() {
+        for j in 0..i {
+            let joined = group[i] == group[j] || all[i].0 == all[j].0;
+            if !joined && is_same_place(all[i].1.area, all[j].1.area) {
+                let (from, to) = (group[i], group[j]);
+                group
+                    .iter_mut()
+                    .filter(|g| **g == from)
+                    .for_each(|g| *g = to);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for own in 0..all.len() {
+        let members: Vec<&(usize, Reading)> = all
+            .iter()
+            .zip(&group)
+            .filter(|(_, g)| **g == own)
+            .map(|(word, _)| word)
+            .collect();
+        let texts: Vec<(usize, String)> = (0..READINGS.len())
+            .map(|pass| {
+                let mut words: Vec<&Reading> = members
+                    .iter()
+                    .filter(|(p, _)| *p == pass)
+                    .map(|(_, w)| w)
+                    .collect();
+                words.sort_by(|a, b| a.area[0].total_cmp(&b.area[0]));
+                let words: Vec<&str> = words.iter().map(|w| w.text.as_str()).collect();
+                (pass, words.join(" "))
+            })
+            .filter(|(_, text)| !text.is_empty())
+            .collect();
+        let best = texts.iter().max_by_key(|(pass, text)| {
+            let votes = texts.iter().filter(|(_, other)| other == text).count();
+            let odd = std::cmp::Reverse(oddities(text));
+            (votes, odd, text.chars().count(), std::cmp::Reverse(*pass))
+        });
+        if let Some((best, _)) = best {
+            let chosen = members.iter().filter(|(pass, _)| pass == best);
+            out.extend(chosen.map(|(_, word)| word.clone()));
+        }
+    }
+    out
+}
+
+/// Darker edges, for letters that were blurred when enlarging them.
+fn sharpened(image: &image::RgbaImage) -> image::RgbaImage {
+    let blurred = image::imageops::fast_blur(image, 2.0);
+    let mut out = image.clone();
+    for (px, soft) in out.pixels_mut().zip(blurred.pixels()) {
+        for i in 0..3 {
+            let (own, soft) = (f32::from(px.0[i]), f32::from(soft.0[i]));
+            px.0[i] = (own + (own - soft) * 1.5).clamp(0.0, 255.0) as u8;
+        }
+    }
+    out
+}
+
 /// Languages the system can recognize, such as `es-MX`.
 pub fn ocr_languages() -> Result<Vec<String>> {
     engine::languages()
@@ -303,79 +455,74 @@ pub fn ocr_pdf(input: &Path, language: &str, output: &Path) -> Result<OcrReport>
             )
             .to_image();
             drawn = Some((density, image));
-            let mut passes = Vec::new();
+            let look = |part: &image::RgbaImage, enlarge: f32| -> Result<Vec<Reading>> {
+                let place = Place {
+                    left: left * enlarge,
+                    top: top * enlarge,
+                    scale: native / enlarge,
+                    page_h,
+                };
+                Ok(readings(&recognizer.recognize(part)?, part, &place))
+            };
+            let mut found = Vec::new();
             if density < FULL_DENSITY {
                 let side = part.width().max(part.height()) as f32;
                 let enlarge = (ENLARGED_DENSITY / density)
                     .min(MAX_ENLARGE)
                     .min(max_side / side)
                     .max(1.0);
-                let enlarged = image::imageops::resize(
-                    &part,
-                    (part.width() as f32 * enlarge) as u32,
-                    (part.height() as f32 * enlarge) as u32,
-                    image::imageops::FilterType::CatmullRom,
-                );
-                passes.push((enlarged, enlarge));
+                let mut several = Vec::new();
+                for (relative, sharpen) in READINGS {
+                    let enlarge = (enlarge * relative).max(1.0);
+                    let mut enlarged = image::imageops::resize(
+                        &part,
+                        (part.width() as f32 * enlarge) as u32,
+                        (part.height() as f32 * enlarge) as u32,
+                        image::imageops::FilterType::Lanczos3,
+                    );
+                    if sharpen {
+                        enlarged = sharpened(&enlarged);
+                    }
+                    several.push(look(&enlarged, enlarge)?);
+                }
+                found = agree(several);
             }
             // Large letters may be missed when enlarged: a second look adds what is missing
-            passes.push((part, 1.0));
-            let mut read: Vec<Rect> = Vec::new();
-            for (part, enlarge) in passes {
-                let scale = native / enlarge;
-                let (left, top) = (left * enlarge, top * enlarge);
-                let mut new_areas = Vec::new();
-                let found = recognizer.recognize(&part)?;
-                let (iw, ih) = (part.width() as f32, part.height() as f32);
-                let (sin, cos) = found.angle.to_radians().sin_cos();
-                // From the deskewed image to the displayed page: turn around the centre and flip.
-                let place = |x: f32, y: f32| {
-                    let (dx, dy) = (x - iw / 2.0, y - ih / 2.0);
-                    (
-                        (left + iw / 2.0 + dx * cos - dy * sin) * scale,
-                        page_h - (top + ih / 2.0 + dx * sin + dy * cos) * scale,
-                    )
-                };
-                for line in &found.lines {
-                    let top = line.words.iter().map(|w| w.y).fold(f32::MAX, f32::min);
-                    let bottom = line.words.iter().map(|w| w.y + w.h).fold(0.0, f32::max);
-                    // The letter box (0.88 em above the baseline, 0.22 below) matches the line height.
-                    let size = ((bottom - top) * scale / 1.1).max(1.0);
-                    ops.push(Operation::new(
-                        "Tf",
-                        vec![font.as_str().into(), size.into()],
-                    ));
-                    for word in &line.words {
-                        let em: f32 = word
-                            .text
-                            .chars()
-                            .map(|c| standard_width("Helvetica", c).unwrap_or(556.0))
-                            .sum();
-                        let (x, y) = place(word.x, bottom - 0.22 * size / scale);
-                        let (x1, y1) = place(word.x + word.w, top);
-                        let area = [x.min(x1), y.min(y1), x.max(x1), y.max(y1)];
-                        let repeated = existing
-                            .iter()
-                            .any(|g| !g.text.trim().is_empty() && overlaps(g.bbox, area))
-                            || read.iter().any(|r| overlaps(*r, area));
-                        if em <= 0.0 || repeated {
-                            continue;
-                        }
-                        let stretch = word.w * scale / (em / 1000.0 * size) * 100.0;
-                        ops.push(Operation::new("Tz", vec![stretch.into()]));
-                        ops.push(Operation::new(
-                            "Tm",
-                            [cos, -sin, sin, cos, x, y].map(Object::from).to_vec(),
-                        ));
-                        ops.push(Operation::new(
-                            "Tj",
-                            vec![winansi(format!("{} ", word.text))],
-                        ));
-                        words += 1;
-                        new_areas.push(area);
-                    }
+            let missing: Vec<Reading> = look(&part, 1.0)?
+                .into_iter()
+                .filter(|word| !found.iter().any(|f| overlaps(f.area, word.area)))
+                .collect();
+            found.extend(missing);
+
+            for word in found {
+                let em: f32 = word
+                    .text
+                    .chars()
+                    .map(|c| standard_width("Helvetica", c).unwrap_or(556.0))
+                    .sum();
+                let repeated = existing
+                    .iter()
+                    .any(|g| !g.text.trim().is_empty() && overlaps(g.bbox, word.area));
+                if em <= 0.0 || repeated {
+                    continue;
                 }
-                read.extend(new_areas);
+                let stretch = word.width / (em / 1000.0 * word.size) * 100.0;
+                let (sin, cos) = word.angle.to_radians().sin_cos();
+                let (x, y) = word.origin;
+                ops.push(Operation::new(
+                    "Tf",
+                    vec![font.as_str().into(), word.size.into()],
+                ));
+                ops.push(Operation::new("Tz", vec![stretch.into()]));
+                ops.push(Operation::new(
+                    "Tm",
+                    [cos, -sin, sin, cos, x, y].map(Object::from).to_vec(),
+                ));
+                ops.push(Operation::new(
+                    "Tj",
+                    vec![winansi(format!("{} ", word.text))],
+                ));
+                words += 1;
             }
         }
         if words == 0 {

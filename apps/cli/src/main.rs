@@ -4,14 +4,17 @@ mod mcp;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use pdf_core::{
-    CompressOptions, CompressPreset, CropMargins, HeaderFooterConfig, ImageExportFormat,
-    NormalizedRect, add_header_footer_bates, add_redact_rect, add_watermark, burst_pdf,
-    compare_pdfs, compress_pdf, create_sample_pdf, crop_pages, export_pages_to_images,
-    export_to_docx, export_to_html, export_to_markdown, export_to_xlsx, extract_text,
-    fill_form_fields, images_to_pdf, insert_blank_page, insert_image_on_page, inspect_pdf,
-    list_bookmarks, list_form_fields, merge_pdfs, ocr_pdf, parse_page_ranges, preflight_audit,
-    protect_pdf, redact_text, rotate_pages, sanitize_metadata, search_text, split_pdf,
-    stamp_signature_png, summarize_pdf, unlock_pdf,
+    AccessibilityOptions, CertificateSource, CompressOptions, CompressPreset, CropMargins,
+    HeaderFooterConfig, ImageExportFormat, NormalizedRect, SignatureOptions,
+    add_header_footer_bates, add_redact_rect, add_watermark, burst_pdf, check_accessibility,
+    compare_pdfs, compress_pdf, convert_to_pdfa, create_sample_pdf, crop_pages,
+    export_pages_to_images, export_to_docx, export_to_html, export_to_markdown, export_to_pptx,
+    export_to_xlsx, extract_text, fill_form_fields, images_to_pdf, insert_blank_page,
+    insert_image_on_page, inspect_pdf, list_bookmarks, list_comments, list_form_fields, list_links,
+    list_signatures, list_signing_certificates, make_accessible, merge_pdfs, ocr_pdf,
+    office_to_pdf, parse_page_ranges, preflight_audit, protect_pdf, redact_text, rotate_pages,
+    sanitize_metadata, search_text, sign_pdf, split_pdf, stamp_signature_png, summarize_pdf,
+    unlock_pdf,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -211,6 +214,68 @@ enum Commands {
         page: u32,
         #[arg(short, long)]
         output: PathBuf,
+    },
+    /// Export a PDF to a PowerPoint presentation (.pptx) with editable text
+    ExportPptx {
+        input: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// Convert a Word, Excel or PowerPoint file (.docx, .xlsx, .pptx) into a PDF
+    FromOffice {
+        input: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// List the comments of a document and their replies
+    Comments { input: PathBuf },
+    /// List the links of each page
+    Links { input: PathBuf },
+    /// Check the digital signatures of a document
+    Signatures { input: PathBuf },
+    /// List the certificates installed in Windows that can sign
+    Certificates,
+    /// Sign digitally with a certificate file or one installed in Windows.
+    /// The password of the file is read from the QUINTI_CERT_PASSWORD variable
+    SignDigital {
+        input: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+        /// A .pfx or .p12 file
+        #[arg(
+            long,
+            conflicts_with = "installed",
+            required_unless_present = "installed"
+        )]
+        certificate: Option<PathBuf>,
+        /// Identifier given by `certificates`
+        #[arg(long)]
+        installed: Option<String>,
+        #[arg(long, default_value = "")]
+        reason: String,
+        #[arg(long, default_value = "")]
+        location: String,
+    },
+    /// Convert a PDF to PDF/A-2b, the format for long-term archiving
+    Archive {
+        input: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// Check what a document lacks to be read aloud by a screen reader
+    CheckAccessibility { input: PathBuf },
+    /// Prepare a document for screen readers: structure, title, language and image descriptions
+    MakeAccessible {
+        input: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+        #[arg(long)]
+        title: String,
+        #[arg(long, default_value = "es")]
+        lang: String,
+        /// Description of each picture, in the order given by `check-accessibility`
+        #[arg(long = "describe")]
+        descriptions: Vec<String>,
     },
     /// Export a PDF to clean Markdown (.md)
     ExportMd {
@@ -576,6 +641,82 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     report.pages_without_text
                 );
             }
+        }
+        Commands::ExportPptx { input, output } => {
+            let slides = export_to_pptx(&input, &output)?;
+            println!("Exported {slides} slide(s) -> {}", output.display());
+        }
+        Commands::Comments { input } => {
+            println!("{}", serde_json::to_string_pretty(&list_comments(&input)?)?);
+        }
+        Commands::Links { input } => {
+            println!("{}", serde_json::to_string_pretty(&list_links(&input)?)?);
+        }
+        Commands::Signatures { input } => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&list_signatures(&input)?)?
+            );
+        }
+        Commands::Certificates => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&list_signing_certificates()?)?
+            );
+        }
+        Commands::SignDigital {
+            input,
+            output,
+            certificate,
+            installed,
+            reason,
+            location,
+        } => {
+            let source = match (certificate, installed) {
+                (Some(path), _) => CertificateSource::File {
+                    path,
+                    password: std::env::var("QUINTI_CERT_PASSWORD").unwrap_or_default(),
+                },
+                (None, id) => CertificateSource::Installed {
+                    id: id.unwrap_or_default(),
+                },
+            };
+            let options = SignatureOptions {
+                reason,
+                location,
+                ..Default::default()
+            };
+            let signer = sign_pdf(&input, &source, &options, &output)?;
+            println!("Signed by {signer} -> {}", output.display());
+        }
+        Commands::Archive { input, output } => {
+            let report = convert_to_pdfa(&input, &output)?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+        }
+        Commands::CheckAccessibility { input } => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&check_accessibility(&input)?)?
+            );
+        }
+        Commands::MakeAccessible {
+            input,
+            output,
+            title,
+            lang,
+            descriptions,
+        } => {
+            let options = AccessibilityOptions {
+                title,
+                language: lang,
+                descriptions,
+            };
+            make_accessible(&input, &options, &output)?;
+            println!("Prepared for screen readers -> {}", output.display());
+        }
+        Commands::FromOffice { input, output } => {
+            let pages = office_to_pdf(&input, &output)?;
+            println!("Converted to {pages} page(s) -> {}", output.display());
         }
         Commands::Ocr {
             input,
