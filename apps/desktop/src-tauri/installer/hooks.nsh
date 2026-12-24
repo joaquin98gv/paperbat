@@ -13,7 +13,7 @@ Var QuintiCompared
 
 Function QuintiUpdateWithoutAsking
   ; Versions up to 1.1.5 kept the folder under another name: stay where they were installed
-  ${If} $INSTDIR == "$LOCALAPPDATA\${PRODUCTNAME}"
+  ${If} $INSTDIR == "$LOCALAPPDATA\Quinti"
     ReadRegStr $QuintiInstalled HKCU "Software\github\Quinti" ""
     ${If} $QuintiInstalled != ""
       StrCpy $INSTDIR $QuintiInstalled

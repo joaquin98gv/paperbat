@@ -29,6 +29,12 @@ Este proyecto parte de [Paperbat de TargetZero1](https://github.com/TargetZero1/
 
 La aplicación arranca en español y se puede cambiar a otros nueve idiomas; las partes más nuevas solo están en español e inglés.
 
+![Comentarios con respuestas al costado del documento](docs/images/comentarios.png)
+
+| Dos páginas | Firmas digitales |
+| :---: | :---: |
+| ![Vista de dos páginas](docs/images/dos-paginas.png) | ![Panel con una firma comprobada](docs/images/firmas.png) |
+
 ### Límites que conviene conocer
 
 - El OCR solo funciona en Windows 10 y 11, y depende de la calidad del escaneo. Los idiomas se agregan en *Configuración > Hora e idioma*.
