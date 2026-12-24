@@ -1,6 +1,5 @@
 //! PDF/A and documents for screen readers. The files were also checked with veraPDF.
 
-use lopdf::{Document, Object};
 use pdf_core::*;
 use std::path::PathBuf;
 
@@ -19,6 +18,7 @@ fn page_text(path: &std::path::Path) -> String {
 #[cfg(windows)]
 #[test]
 fn pdfa_embeds_every_font_and_keeps_the_text() {
+    use lopdf::{Document, Object};
     let dir = dir("pdfa");
     let (input, output) = (dir.join("a.pdf"), dir.join("b.pdf"));
     create_sample_pdf(&input, 2).unwrap();

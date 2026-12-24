@@ -1273,8 +1273,8 @@ fn draw_sheet(painter: &mut Painter, sheet: &Sheet, styles: &[CellStyle]) -> boo
                     (to_x(x), to_y(y))
                 };
                 let (x, y) = corner(anchor.from);
-                let (x1, y1) = anchor.to.map_or_else(
-                    || (x + anchor.size.0 * scale, y + anchor.size.1 * scale),
+                let (x1, y1) = anchor.to.map_or(
+                    (x + anchor.size.0 * scale, y + anchor.size.1 * scale),
                     corner,
                 );
                 let on_page = x < left + area_w && x1 > left && y < top + area_h && y1 > top;
