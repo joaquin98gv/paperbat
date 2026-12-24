@@ -31,7 +31,7 @@ pub async fn tauri_invoke_unit<A: Serialize>(cmd: &str, args: &A) -> Result<(), 
 }
 
 /// Subscribe to a Tauri event (e.g. `"open-file"`, `"tray-action"`, `"tauri://drag-drop"`).
-/// Leaks the closure for app lifetime so listeners stay active while Paperbat runs.
+/// Leaks the closure for app lifetime so listeners stay active while Quinti runs.
 pub fn listen_tauri_event<F>(event: &'static str, mut handler: F)
 where
     F: FnMut(serde_json::Value) + 'static,
@@ -148,6 +148,7 @@ pub struct HeaderFooterConfig {
     pub bates_prefix: Option<String>,
     pub bates_start: u32,
     pub font_size: f32,
+    pub page_label: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -359,7 +360,7 @@ pub async fn pick_save_with_ext(
 }
 
 // ---------------------------------------------------------------------------
-// Complete Paperbat Tauri Backend API (46 Commands)
+// Complete Quinti Tauri Backend API (46 Commands)
 // ---------------------------------------------------------------------------
 
 pub async fn get_startup_files() -> Result<Vec<String>, String> {
@@ -800,6 +801,55 @@ pub async fn export_docx(input: &str, output: &str) -> Result<u32, String> {
     tauri_invoke(
         "cmd_export_docx",
         &serde_json::json!({ "input": input, "output": output }),
+    )
+    .await
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct XlsxReport {
+    pub tables: usize,
+    pub rows: usize,
+    pub pages_without_text: Vec<u32>,
+}
+
+pub async fn export_xlsx(input: &str, output: &str) -> Result<XlsxReport, String> {
+    tauri_invoke(
+        "cmd_export_xlsx",
+        &serde_json::json!({ "input": input, "output": output }),
+    )
+    .await
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct OcrReport {
+    pub pages: Vec<u32>,
+    pub words: usize,
+}
+
+pub async fn ocr_pdf(input: &str, language: &str, output: &str) -> Result<OcrReport, String> {
+    tauri_invoke(
+        "cmd_ocr_pdf",
+        &serde_json::json!({ "input": input, "language": language, "output": output }),
+    )
+    .await
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RedactReport {
+    pub matches: usize,
+    pub other_copies: usize,
+    pub pages_without_text: Vec<u32>,
+    pub has_attachments: bool,
+}
+
+pub async fn redact_text(
+    input: &str,
+    texts: &[String],
+    output: &str,
+) -> Result<RedactReport, String> {
+    tauri_invoke(
+        "cmd_redact_text",
+        &serde_json::json!({ "input": input, "texts": texts, "output": output }),
     )
     .await
 }

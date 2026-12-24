@@ -1,8 +1,10 @@
+use crate::document::{MergePart, make_dests_explicit, merge_forms, merge_outlines, remove_pages};
+use crate::edit_in_place::page_rotation;
 use crate::page::standalone_page;
 use crate::{PdfError, Result};
 use lopdf::{Document, Object, ObjectId, dictionary};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -81,9 +83,11 @@ pub fn merge_pdfs(inputs: &[PathBuf], output: &Path) -> Result<u32> {
     let pages_id = merged.new_object_id();
     let catalog_id = merged.new_object_id();
     let mut max_id = merged.max_id + 1;
+    let mut parts: Vec<MergePart> = Vec::with_capacity(inputs.len());
 
     for path in inputs {
         let mut doc = Document::load(path)?;
+        make_dests_explicit(&mut doc);
         doc.renumber_objects_with(max_id);
         max_id = doc.max_id + 1;
 
@@ -92,6 +96,7 @@ pub fn merge_pdfs(inputs: &[PathBuf], output: &Path) -> Result<u32> {
             let page = standalone_page(&doc, page_id)?;
             documents_pages.insert(page_id, Object::Dictionary(page));
         }
+        parts.push(MergePart::of(path, &doc));
         documents_objects.extend(doc.objects);
     }
 
@@ -133,6 +138,12 @@ pub fn merge_pdfs(inputs: &[PathBuf], output: &Path) -> Result<u32> {
         .objects
         .insert(catalog_id, Object::Dictionary(catalog_dict));
     merged.trailer.set("Root", catalog_id);
+
+    merged.max_id = merged.objects.keys().map(|(id, _)| *id).max().unwrap_or(1);
+    if inputs.len() > 1 || parts.iter().any(|p| p.outline.is_some()) {
+        merge_outlines(&mut merged, catalog_id, &parts);
+    }
+    merge_forms(&mut merged, catalog_id, parts);
 
     merged.max_id = merged.objects.keys().map(|(id, _)| *id).max().unwrap_or(1);
     merged.prune_objects();
@@ -189,30 +200,39 @@ pub fn reorder_and_transform(
         }
     }
 
-    // Clone page dictionaries into fresh IDs so duplicates and different rotations work cleanly
     let pages_root_id = doc.new_object_id();
     let mut new_kids = Vec::with_capacity(transforms.len());
+    let mut new_pages: Vec<(ObjectId, Object)> = Vec::with_capacity(transforms.len());
+    let mut used: HashSet<ObjectId> = HashSet::new();
 
     for t in transforms {
         let orig_id = source_pages[&t.source_page];
         let mut dict = standalone_page(&doc, orig_id)?;
 
-        let current_rot = dict
-            .get(b"Rotate")
-            .ok()
-            .and_then(|o| o.as_i64().ok())
-            .unwrap_or(0);
-        let new_rot = (current_rot + t.rotate_delta as i64).rem_euclid(360);
+        let current_rot = i64::from(page_rotation(&doc, orig_id));
+        let new_rot = (current_rot + i64::from(t.rotate_delta)).rem_euclid(360);
         if new_rot != 0 {
             dict.set("Rotate", Object::Integer(new_rot));
         } else {
             dict.remove(b"Rotate");
         }
-
         dict.set("Parent", pages_root_id);
-        let new_page_id = doc.add_object(Object::Dictionary(dict));
-        new_kids.push(Object::Reference(new_page_id));
+
+        // The first use keeps its id so bookmarks and links still work; duplicates get a new one.
+        let id = if used.insert(orig_id) {
+            orig_id
+        } else {
+            doc.new_object_id()
+        };
+        new_pages.push((id, Object::Dictionary(dict)));
+        new_kids.push(Object::Reference(id));
     }
+    doc.objects.extend(new_pages);
+    let dropped: HashSet<ObjectId> = source_pages
+        .into_values()
+        .filter(|id| !used.contains(id))
+        .collect();
+    remove_pages(&mut doc, &dropped);
 
     let count = new_kids.len() as u32;
     let new_pages_dict = dictionary! {

@@ -1,3 +1,4 @@
+use crate::i18n::{t, tp, tv};
 use crate::icons::*;
 use crate::types::OrganizeGridItem;
 use leptos::prelude::*;
@@ -221,21 +222,21 @@ pub fn OrganizeGridView(
             class="organize-overlay"
             role="dialog"
             aria-modal="true"
-            aria-label="Organize Pages Grid"
+            aria-label=tv("Organize Pages Grid")
         >
             <header class="organize-topbar">
                 <div class="organize-topbar-left">
                     {svg_icon(IC_GRID, 18, "var(--blue)")}
-                    <h2>"Organize Pages"</h2>
+                    <h2>{tv("Organize Pages")}</h2>
                     <span class="organize-badge">
                         {move || {
                             let len = pages.get().len();
-                            format!("{len} page{}", if len == 1 { "" } else { "s" })
+                            tp(&format!("{len} page{}", if len == 1 { "" } else { "s" }))
                         }}
                     </span>
                     <Show when=move || { selected_count.get() > 0 }>
                         <span class="organize-badge accent">
-                            {move || format!("{} selected", selected_count.get())}
+                            {move || tp(&format!("{} selected", selected_count.get()))}
                         </span>
                     </Show>
                 </div>
@@ -248,17 +249,17 @@ pub fn OrganizeGridView(
                         on:click=move |_| on_save.run(())
                     >
                         {svg_icon(IC_SAVE, 14, "currentColor")}
-                        <span>"Save Organized PDF"</span>
+                        <span>{tv("Save Organized PDF")}</span>
                     </button>
                     <button
                         type="button"
                         class="btn"
                         disabled=move || busy.get()
                         on:click=move |_| on_close.run(())
-                        title="Close Organize Pages (Esc)"
+                        title=tv("Close Organize Pages (Esc)")
                     >
                         {svg_icon(IC_X, 14, "currentColor")}
-                        <span>"Close"</span>
+                        <span>{tv("Close")}</span>
                     </button>
                 </div>
             </header>
@@ -284,12 +285,12 @@ pub fn OrganizeGridView(
                             if all_selected {
                                 view! {
                                     {svg_icon(IC_X, 13, "currentColor")}
-                                    <span>"Clear"</span>
+                                    <span>{tv("Clear")}</span>
                                 }.into_any()
                             } else {
                                 view! {
                                     {svg_icon(IC_CHECK, 13, "currentColor")}
-                                    <span>"Select All"</span>
+                                    <span>{tv("Select All")}</span>
                                 }.into_any()
                             }
                         }}
@@ -301,7 +302,7 @@ pub fn OrganizeGridView(
                         disabled=move || busy.get()
                         on:click=move |_| select_parity(true)
                     >
-                        "Odd"
+                        {tv("Odd")}
                     </button>
                     <button
                         type="button"
@@ -309,7 +310,7 @@ pub fn OrganizeGridView(
                         disabled=move || busy.get()
                         on:click=move |_| select_parity(false)
                     >
-                        "Even"
+                        {tv("Even")}
                     </button>
 
                     <div class="organize-divider" />
@@ -319,40 +320,40 @@ pub fn OrganizeGridView(
                         class="btn btn-sm btn-square"
                         disabled=move || busy.get() || selected_count.get() == 0
                         on:click=move |_| rotate_selected(-90)
-                        title="Rotate selected 90° counter-clockwise"
+                        title=tv("Rotate selected 90° counter-clockwise")
                     >
                         {svg_icon(IC_ROTATE_CCW, 13, "currentColor")}
-                        <span>"Rotate Left"</span>
+                        <span>{tv("Rotate Left")}</span>
                     </button>
                     <button
                         type="button"
                         class="btn btn-sm btn-square"
                         disabled=move || busy.get() || selected_count.get() == 0
                         on:click=move |_| rotate_selected(90)
-                        title="Rotate selected 90° clockwise"
+                        title=tv("Rotate selected 90° clockwise")
                     >
                         {svg_icon(IC_ROTATE_CW, 13, "currentColor")}
-                        <span>"Rotate Right"</span>
+                        <span>{tv("Rotate Right")}</span>
                     </button>
                     <button
                         type="button"
                         class="btn btn-sm btn-square"
                         disabled=move || busy.get() || selected_count.get() == 0
                         on:click=duplicate_selected
-                        title="Duplicate selected pages"
+                        title=tv("Duplicate selected pages")
                     >
                         {svg_icon(IC_COPY, 13, "currentColor")}
-                        <span>"Duplicate"</span>
+                        <span>{tv("Duplicate")}</span>
                     </button>
                     <button
                         type="button"
                         class="btn btn-sm btn-square"
                         disabled=move || busy.get() || selected_count.get() == 0
                         on:click=extract_selected_action
-                        title="Extract selected pages to a new PDF"
+                        title=tv("Extract selected pages to a new PDF")
                     >
                         {svg_icon(IC_EXPORT, 13, "currentColor")}
-                        <span>"Extract Selected"</span>
+                        <span>{tv("Extract Selected")}</span>
                     </button>
                     <button
                         type="button"
@@ -361,14 +362,14 @@ pub fn OrganizeGridView(
                         on:click=delete_selected
                         title=move || {
                             if selected_count.get() > 0 && !can_delete_selected.get() {
-                                "At least 1 page must remain"
+                                t("At least 1 page must remain")
                             } else {
-                                "Delete selected pages"
+                                t("Delete selected pages")
                             }
                         }
                     >
                         {svg_icon(IC_TRASH, 13, "currentColor")}
-                        <span>"Delete"</span>
+                        <span>{tv("Delete")}</span>
                     </button>
 
                     <div class="organize-divider" />
@@ -381,15 +382,15 @@ pub fn OrganizeGridView(
                             let len = pages.get_untracked().len() as u32;
                             on_insert_blank_after.run(len);
                         }
-                        title="Append a blank page at the end"
+                        title=tv("Append a blank page at the end")
                     >
                         {svg_icon(IC_PLUS, 13, "currentColor")}
-                        <span>"Add Blank Page"</span>
+                        <span>{tv("Add Blank Page")}</span>
                     </button>
                 </div>
 
                 <div class="organize-toolbar-group" style="font-size:12px;color:var(--text-muted)">
-                    <span>"Drag cards to reorder · Shift+Click to multi-select"</span>
+                    <span>{tv("Drag cards to reorder · Shift+Click to multi-select")}</span>
                     <div class="organize-divider" />
                     <label
                         for="org-thumb-size"
@@ -503,7 +504,7 @@ pub fn OrganizeGridView(
                                                         view! {
                                                             <img
                                                                 src=src
-                                                                alt=format!("Page {page_num}")
+                                                                alt=tp(&format!("Page {page_num}"))
                                                                 style=img_style
                                                             />
                                                         }
@@ -512,7 +513,7 @@ pub fn OrganizeGridView(
                                                     None => view! {
                                                         <div class="organize-thumb-placeholder">
                                                             {svg_icon(IC_FILE, 26, "currentColor")}
-                                                            <span>{format!("Page {source_page}")}</span>
+                                                            <span>{tp(&format!("Page {source_page}"))}</span>
                                                         </div>
                                                     }
                                                     .into_any(),
@@ -532,8 +533,8 @@ pub fn OrganizeGridView(
                                                             move_page(index, index - 1);
                                                         }
                                                     }
-                                                    title="Move left"
-                                                    aria-label=format!("Move page {page_num} left")
+                                                    title=tv("Move left")
+                                                    aria-label=tp(&format!("Move page {page_num} left"))
                                                 >
                                                     {svg_icon(IC_ARROW_LEFT, 13, "currentColor")}
                                                 </button>
@@ -542,8 +543,8 @@ pub fn OrganizeGridView(
                                                     class="mini-btn"
                                                     disabled=move || { busy.get() || index + 1 >= total_len }
                                                     on:click=move |_| move_page(index, index + 1)
-                                                    title="Move right"
-                                                    aria-label=format!("Move page {page_num} right")
+                                                    title=tv("Move right")
+                                                    aria-label=tp(&format!("Move page {page_num} right"))
                                                 >
                                                     {svg_icon(IC_ARROW_RIGHT, 13, "currentColor")}
                                                 </button>
@@ -552,8 +553,8 @@ pub fn OrganizeGridView(
                                                     class="mini-btn"
                                                     disabled=move || busy.get()
                                                     on:click=move |_| rotate_at(index, -90)
-                                                    title="Rotate 90° CCW"
-                                                    aria-label=format!("Rotate page {page_num} left")
+                                                    title=tv("Rotate 90° CCW")
+                                                    aria-label=tp(&format!("Rotate page {page_num} left"))
                                                 >
                                                     {svg_icon(IC_ROTATE_CCW, 13, "currentColor")}
                                                 </button>
@@ -562,8 +563,8 @@ pub fn OrganizeGridView(
                                                     class="mini-btn"
                                                     disabled=move || busy.get()
                                                     on:click=move |_| rotate_at(index, 90)
-                                                    title="Rotate 90° CW"
-                                                    aria-label=format!("Rotate page {page_num} right")
+                                                    title=tv("Rotate 90° CW")
+                                                    aria-label=tp(&format!("Rotate page {page_num} right"))
                                                 >
                                                     {svg_icon(IC_ROTATE_CW, 13, "currentColor")}
                                                 </button>
@@ -572,8 +573,8 @@ pub fn OrganizeGridView(
                                                     class="mini-btn"
                                                     disabled=move || busy.get()
                                                     on:click=move |_| duplicate_at(index)
-                                                    title="Duplicate page"
-                                                    aria-label=format!("Duplicate page {page_num}")
+                                                    title=tv("Duplicate page")
+                                                    aria-label=tp(&format!("Duplicate page {page_num}"))
                                                 >
                                                     {svg_icon(IC_COPY, 13, "currentColor")}
                                                 </button>
@@ -582,18 +583,18 @@ pub fn OrganizeGridView(
                                                     class="mini-btn danger"
                                                     disabled=move || { busy.get() || total_len <= 1 }
                                                     on:click=move |_| delete_at(index)
-                                                    title="Delete page"
-                                                    aria-label=format!("Delete page {page_num}")
+                                                    title=tv("Delete page")
+                                                    aria-label=tp(&format!("Delete page {page_num}"))
                                                 >
                                                     {svg_icon(IC_TRASH, 13, "currentColor")}
                                                 </button>
                                             </div>
 
                                             <div class="organize-card-footer">
-                                                <span class="organize-page-num">{format!("Page {page_num}")}</span>
+                                                <span class="organize-page-num">{tp(&format!("Page {page_num}"))}</span>
                                                 {(source_page as usize != page_num).then(|| view! {
                                                     <span class="organize-page-origin">
-                                                        {format!("orig. p.{source_page}")}
+                                                        {tp(&format!("orig. p.{source_page}"))}
                                                     </span>
                                                 })}
                                             </div>
@@ -604,8 +605,8 @@ pub fn OrganizeGridView(
                                             class="organize-insert-btn"
                                             disabled=move || busy.get()
                                             on:click=move |_| on_insert_blank_after.run(page_num as u32)
-                                            title=format!("Insert blank page after page {page_num}")
-                                            aria-label=format!("Insert blank page after page {page_num}")
+                                            title=tp(&format!("Insert blank page after page {page_num}"))
+                                            aria-label=tp(&format!("Insert blank page after page {page_num}"))
                                         >
                                             {svg_icon(IC_PLUS, 13, "currentColor")}
                                         </button>

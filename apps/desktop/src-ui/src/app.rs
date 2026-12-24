@@ -2,7 +2,7 @@ use crate::components::all_tools_view::AllToolsView;
 use crate::components::document_studio::DocumentStudio;
 use crate::components::home_view::HomeView;
 use crate::components::pdf_spaces_view::PdfSpacesView;
-use crate::i18n::Lang;
+use crate::i18n::{Lang, t, tp, tv};
 use crate::icons::*;
 use crate::tauri_api::{
     self, format_bytes, listen_tauri_event, now_hhmm, set_document_theme, storage_get,
@@ -13,10 +13,10 @@ use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 
-const RECENT_STORAGE_KEY: &str = "paperbat.recent.v1";
-const THEME_STORAGE_KEY: &str = "paperbat.theme.v1";
-const LANG_STORAGE_KEY: &str = "paperbat.lang.v1";
-const SESSION_STORAGE_KEY: &str = "paperbat.session.v1";
+const RECENT_STORAGE_KEY: &str = "quinti.recent.v1";
+const THEME_STORAGE_KEY: &str = "quinti.theme.v1";
+const LANG_STORAGE_KEY: &str = "quinti.lang.v1";
+const SESSION_STORAGE_KEY: &str = "quinti.session.v1";
 
 fn load_recents() -> Vec<RecentFileEntry> {
     storage_get(RECENT_STORAGE_KEY)
@@ -34,7 +34,7 @@ fn load_theme() -> String {
 fn load_lang() -> Lang {
     storage_get(LANG_STORAGE_KEY)
         .map(|c| Lang::from_code(&c))
-        .unwrap_or(Lang::En)
+        .unwrap_or(Lang::Es)
 }
 
 fn load_saved_session() -> Vec<SavedSessionTab> {
@@ -84,8 +84,8 @@ const PALETTE_ITEMS: &[PaletteItem] = &[
     },
     PaletteItem {
         id: "all_tools",
-        title: "All Tools Directory (34 Tools)",
-        subtitle: "Browse all 34 PDF tools",
+        title: "All Tools Directory (36 Tools)",
+        subtitle: "Browse all 36 PDF tools",
         badge: "View",
     },
     PaletteItem {
@@ -105,6 +105,12 @@ const PALETTE_ITEMS: &[PaletteItem] = &[
         title: "Edit PDF (In-Place Text & Images)",
         subtitle: "Click existing text or images directly in stream",
         badge: "Edit",
+    },
+    PaletteItem {
+        id: "ocr",
+        title: "Recognize Text (OCR)",
+        subtitle: "Make scanned pages searchable. Offline, nothing leaves your computer.",
+        badge: "Convert",
     },
     PaletteItem {
         id: "export",
@@ -193,6 +199,7 @@ pub fn App() -> impl IntoView {
     let (recent_files, set_recent_files) = signal::<Vec<RecentFileEntry>>(load_recents());
     let (theme, set_theme) = signal::<String>(load_theme());
     let (lang, set_lang) = signal::<Lang>(load_lang());
+    crate::i18n::follow(lang);
     let (menu_open, set_menu_open) = signal(false);
     let (shortcuts_open, set_shortcuts_open) = signal(false);
     let (palette_open, set_palette_open) = signal(false);
@@ -455,8 +462,8 @@ pub fn App() -> impl IntoView {
     });
 
     // Apply live edit -> push current file onto undo stack
-    let apply_edit_cb = Callback::new(move |(new_path, label): (String, String)| {
-        let cur_id = active_tab_id.get_untracked();
+    // The edit belongs to the document it was started on, even if the user has moved to another tab
+    let apply_edit = move |cur_id: String, new_path: String, label: String| {
         wasm_bindgen_futures::spawn_local(async move {
             match tauri_api::inspect_pdf(&new_path).await {
                 Ok(new_meta) => {
@@ -480,7 +487,7 @@ pub fn App() -> impl IntoView {
                 }),
             }
         });
-    });
+    };
 
     let undo_cb = Callback::new(move |_: ()| {
         let cur_id = active_tab_id.get_untracked();
@@ -768,11 +775,30 @@ pub fn App() -> impl IntoView {
         tabs.get().into_iter().find(|t| t.id == id)
     });
 
+    // Changes only when another view is shown, so edits do not rebuild the open document
+    let current_view = Memo::new(move |_| {
+        let id = active_tab_id.get();
+        let known = matches!(id.as_str(), "home" | "spaces" | "all_tools")
+            || tabs.with(|list| list.iter().any(|t| t.id == id));
+        if known { id } else { "home".to_string() }
+    });
+    let app_owner = StoredValue::new(Owner::current().unwrap_or_default());
+
+    // The tools directory acts on the document the user was looking at
+    let (last_doc_id, set_last_doc_id) = signal(String::new());
+    Effect::new(move |_| {
+        let id = active_tab_id.get();
+        if !matches!(id.as_str(), "home" | "spaces" | "all_tools") {
+            set_last_doc_id.set(id);
+        }
+    });
+
     let active_doc_name: Signal<Option<String>> = Signal::derive(move || {
-        active_tab_signal
-            .get()
-            .or_else(|| tabs.get().last().cloned())
-            .map(|t| t.meta.file_name)
+        let id = last_doc_id.get();
+        tabs.with(|l| {
+            let tab = l.iter().find(|t| t.id == id).or_else(|| l.last());
+            tab.map(|t| t.meta.file_name.clone())
+        })
     });
 
     let run_command = move |cmd: &str| {
@@ -782,7 +808,7 @@ pub fn App() -> impl IntoView {
             "sample" => create_sample_cb.run(()),
             "all_tools" => set_active_tab_id.set("all_tools".to_string()),
             "spaces" => set_active_tab_id.set("spaces".to_string()),
-            "home" => set_active_tab_id.set("home".to_string()),
+            "home" | "create_template" => set_active_tab_id.set("home".to_string()),
             "combine" => combine_files_cb.run(()),
             "images_to_pdf" => images_to_pdf_cb.run(()),
             "theme" => set_theme.update(|t| {
@@ -794,7 +820,14 @@ pub fn App() -> impl IntoView {
             }),
             "shortcuts" => set_shortcuts_open.set(true),
             tool => {
-                if let Some(tab) = tabs.with_untracked(|l| l.last().cloned()) {
+                let current = last_doc_id.get_untracked();
+                let target = tabs.with_untracked(|l| {
+                    l.iter()
+                        .find(|t| t.id == current)
+                        .or_else(|| l.last())
+                        .cloned()
+                });
+                if let Some(tab) = target {
                     let id = tab.id.clone();
                     let tool_s = tool.to_string();
                     set_tabs.update(|list| {
@@ -815,402 +848,425 @@ pub fn App() -> impl IntoView {
     });
 
     view! {
-        <div class="app-shell">
-            // Top Chrome Bar (Acrobat-style multi-tab navigation)
-            <header class="chrome-bar">
-                <div class="chrome-left">
-                    <div style="position:relative">
-                        <button
-                            type="button"
-                            class="chrome-btn"
-                            on:click=move |_| set_menu_open.update(|v| *v = !*v)
-                        >
-                            {svg_icon(IC_MENU, 15, "currentColor")}
-                            <span>"Menu"</span>
-                        </button>
-                        <Show when=move || menu_open.get()>
-                            <div class="dropdown-menu">
-                                <button type="button" on:click=move |_| { set_menu_open.set(false); open_file_dialog.run(()); }>
-                                    "Open PDF… (Ctrl+O)"
-                                </button>
-                                <button type="button" on:click=move |_| { set_menu_open.set(false); create_sample_cb.run(()); }>
-                                    "New Sample PDF"
-                                </button>
-                                <button type="button" on:click=move |_| { set_menu_open.set(false); combine_files_cb.run(()); }>
-                                    "Combine PDFs…"
-                                </button>
-                                <button type="button" on:click=move |_| { set_menu_open.set(false); set_palette_open.set(true); }>
-                                    "Command Palette (Ctrl+K)"
-                                </button>
-                                <button type="button" on:click=move |_| { set_menu_open.set(false); set_shortcuts_open.set(true); }>
-                                    "Keyboard Shortcuts (?)"
-                                </button>
-                                <div class="dropdown-divider" />
-                                <button type="button" style="color:var(--danger)" on:click=move |_| {
-                                    set_menu_open.set(false);
-                                    wasm_bindgen_futures::spawn_local(async { let _ = tauri_api::quit_app().await; });
-                                }>
-                                    "Quit Paperbat"
-                                </button>
-                            </div>
-                        </Show>
-                    </div>
+                 <div class="app-shell">
+                     // Top Chrome Bar (Acrobat-style multi-tab navigation)
+                     <header class="chrome-bar">
+                         <div class="chrome-left">
+                             <div style="position:relative">
+                                 <button
+                                     type="button"
+                                     class="chrome-btn"
+                                     on:click=move |_| set_menu_open.update(|v| *v = !*v)
+                                 >
+                                     {svg_icon(IC_MENU, 15, "currentColor")}
+                                     <span>{tv("Menu")}</span>
+                                 </button>
+                                 <Show when=move || menu_open.get()>
+                                     <div class="dropdown-menu">
+                                         <button type="button" on:click=move |_| { set_menu_open.set(false); open_file_dialog.run(()); }>
+                                             {tv("Open PDF… (Ctrl+O)")}
+                                         </button>
+                                         <button type="button" on:click=move |_| { set_menu_open.set(false); create_sample_cb.run(()); }>
+                                             {tv("New Sample PDF")}
+                                         </button>
+                                         <button type="button" on:click=move |_| { set_menu_open.set(false); combine_files_cb.run(()); }>
+                                             {tv("Combine PDFs…")}
+                                         </button>
+                                         <button type="button" on:click=move |_| { set_menu_open.set(false); set_palette_open.set(true); }>
+                                             {tv("Command Palette (Ctrl+K)")}
+                                         </button>
+                                         <button type="button" on:click=move |_| { set_menu_open.set(false); set_shortcuts_open.set(true); }>
+                                             {tv("Keyboard Shortcuts (?)")}
+                                         </button>
+                                         <div class="dropdown-divider" />
+                                         <button type="button" style="color:var(--danger)" on:click=move |_| {
+                                             set_menu_open.set(false);
+                                             wasm_bindgen_futures::spawn_local(async { let _ = tauri_api::quit_app().await; });
+                                         }>
+                                             {tv("Quit Quinti")}
+                                         </button>
+                                     </div>
+                                 </Show>
+                             </div>
 
-                    <button
-                        type="button"
-                        class=move || if active_tab_id.get() == "home" { "chrome-btn active" } else { "chrome-btn" }
-                        title="Home"
-                        on:click=move |_| set_active_tab_id.set("home".to_string())
-                    >
-                        {svg_icon(IC_HOME, 15, "currentColor")}
-                    </button>
+                             <button
+                                 type="button"
+                                 class=move || if active_tab_id.get() == "home" { "chrome-btn active" } else { "chrome-btn" }
+                                 title=tv("Home")
+                                 on:click=move |_| set_active_tab_id.set("home".to_string())
+                             >
+                                 {svg_icon(IC_HOME, 15, "currentColor")}
+                             </button>
 
-                    <button
-                        type="button"
-                        class=move || if active_tab_id.get() == "all_tools" { "chrome-btn active" } else { "chrome-btn" }
-                        on:click=move |_| set_active_tab_id.set("all_tools".to_string())
-                    >
-                        {svg_icon(IC_GRID, 15, "currentColor")}
-                        <span>{move || lang.get().all_tools()}</span>
-                    </button>
+                             <button
+                                 type="button"
+                                 class=move || if active_tab_id.get() == "all_tools" { "chrome-btn active" } else { "chrome-btn" }
+                                 on:click=move |_| set_active_tab_id.set("all_tools".to_string())
+                             >
+                                 {svg_icon(IC_GRID, 15, "currentColor")}
+                                 <span>{move || lang.get().all_tools()}</span>
+                             </button>
 
-                    <div class="doc-tabs">
-                        <For
-                            each=move || tabs.get()
-                            key=|t| t.id.clone()
-                            children=move |tab| {
-                                let tid = tab.id.clone();
-                                let tid_click = tab.id.clone();
-                                let tid_close = tab.id.clone();
-                                let fname = tab.meta.file_name.clone();
-                                let dirty = tab.dirty;
-                                view! {
-                                    <div
-                                        class=move || if active_tab_id.get() == tid { "doc-tab active" } else { "doc-tab" }
-                                        on:click=move |_| set_active_tab_id.set(tid_click.clone())
-                                    >
-                                        {svg_icon(IC_STAR, 12, "#f59e0b")}
-                                        <span class="doc-tab-name">{fname}</span>
-                                        {dirty.then(|| view! { <span title="Unsaved edits" style="color:#f59e0b;font-weight:700">"●"</span> })}
-                                        <button
-                                            type="button"
-                                            class="doc-tab-close"
-                                            title="Close tab (Ctrl+W)"
-                                            on:click=move |ev| {
-                                                ev.stop_propagation();
-                                                close_tab(tid_close.clone());
-                                            }
-                                        >
-                                            {svg_icon(IC_X, 12, "currentColor")}
-                                        </button>
-                                    </div>
-                                }
-                            }
-                        />
-                    </div>
+                             <div class="doc-tabs">
+                                 <For
+                                     each=move || tabs.get()
+                                     key=|t| t.id.clone()
+                                     children=move |tab| {
+                                         let tid = tab.id.clone();
+                                         let tid_click = tab.id.clone();
+                                         let tid_close = tab.id.clone();
+                                         let fname = tab.meta.file_name.clone();
+                                         let tid_dirty = tab.id.clone();
+    let dirty = move || tabs.with(|l| l.iter().any(|t| t.id == tid_dirty && t.dirty));
+                                         view! {
+                                             <div
+                                                 class=move || if active_tab_id.get() == tid { "doc-tab active" } else { "doc-tab" }
+                                                 on:click=move |_| set_active_tab_id.set(tid_click.clone())
+                                             >
+                                                 {svg_icon(IC_STAR, 12, "#f59e0b")}
+                                                 <span class="doc-tab-name">{fname}</span>
+                                                 {move || dirty().then(|| view! { <span title=tv("Unsaved edits") style="color:#f59e0b;font-weight:700">"●"</span> })}
+                                                 <button
+                                                     type="button"
+                                                     class="doc-tab-close"
+                                                     title=tv("Close tab (Ctrl+W)")
+                                                     on:click=move |ev| {
+                                                         ev.stop_propagation();
+                                                         close_tab(tid_close.clone());
+                                                     }
+                                                 >
+                                                     {svg_icon(IC_X, 12, "currentColor")}
+                                                 </button>
+                                             </div>
+                                         }
+                                     }
+                                 />
+                             </div>
 
-                    <button
-                        type="button"
-                        class=move || if active_tab_id.get() == "spaces" { "chrome-btn spaces-pill active" } else { "chrome-btn spaces-pill" }
-                        on:click=move |_| set_active_tab_id.set("spaces".to_string())
-                    >
-                        {svg_icon(IC_LAYERS, 14, "#f472b6")}
-                        <span>{move || lang.get().work_across_files()}</span>
-                    </button>
+                             <button
+                                 type="button"
+                                 class=move || if active_tab_id.get() == "spaces" { "chrome-btn spaces-pill active" } else { "chrome-btn spaces-pill" }
+                                 on:click=move |_| set_active_tab_id.set("spaces".to_string())
+                             >
+                                 {svg_icon(IC_LAYERS, 14, "#f472b6")}
+                                 <span>{move || lang.get().work_across_files()}</span>
+                             </button>
 
-                    <button
-                        type="button"
-                        class="chrome-btn chrome-btn-outline"
-                        on:click=move |_| create_sample_cb.run(())
-                    >
-                        {svg_icon(IC_PLUS, 14, "currentColor")}
-                        <span>"Create"</span>
-                    </button>
-                </div>
+                             <button
+                                 type="button"
+                                 class="chrome-btn chrome-btn-outline"
+                                 on:click=move |_| create_sample_cb.run(())
+                             >
+                                 {svg_icon(IC_PLUS, 14, "currentColor")}
+                                 <span>{tv("Create")}</span>
+                             </button>
+                         </div>
 
-                <div class="chrome-right">
-                    <button
-                        type="button"
-                        class="chrome-btn chrome-btn-outline"
-                        title="Command Palette (Ctrl+K)"
-                        on:click=move |_| {
-                            set_palette_query.set(String::new());
-                            set_palette_open.set(true);
-                        }
-                    >
-                        {svg_icon(IC_SEARCH, 13, "currentColor")}
-                        <span style="font-size:11.5px;opacity:0.85">"Search"</span>
-                        <kbd>"Ctrl+K"</kbd>
-                    </button>
+                         <div class="chrome-right">
+                             <button
+                                 type="button"
+                                 class="chrome-btn chrome-btn-outline"
+                                 title=tv("Command Palette (Ctrl+K)")
+                                 on:click=move |_| {
+                                     set_palette_query.set(String::new());
+                                     set_palette_open.set(true);
+                                 }
+                             >
+                                 {svg_icon(IC_SEARCH, 13, "currentColor")}
+                                 <span style="font-size:11.5px;opacity:0.85">{tv("Search")}</span>
+                                 <kbd>"Ctrl+K"</kbd>
+                             </button>
 
-                    <select
-                        aria-label="Language"
-                        title=move || lang.get().label()
-                        class="lang-select"
-                        on:change=move |ev| {
-                            let val = event_target_value(&ev);
-                            set_lang.set(Lang::from_code(&val));
-                        }
-                    >
-                        {Lang::ALL.iter().map(|l| {
-                            let code = l.code();
-                            let upper = code.to_ascii_uppercase();
-                            let lbl = l.label();
-                            view! {
-                                <option value=code title=lbl selected=move || lang.get().code() == code>
-                                    {upper}
-                                </option>
-                            }
-                        }).collect_view()}
-                    </select>
+                             <select
+                                 aria-label=tv("Language")
+                                 title=move || lang.get().label()
+                                 class="lang-select"
+                                 on:change=move |ev| {
+                                     let val = event_target_value(&ev);
+                                     set_lang.set(Lang::from_code(&val));
+                                 }
+                             >
+                                 {Lang::ALL.iter().map(|l| {
+                                     let code = l.code();
+                                     let upper = code.to_ascii_uppercase();
+                                     let lbl = l.label();
+                                     view! {
+                                         <option value=code title=lbl selected=move || lang.get().code() == code>
+                                             {upper}
+                                         </option>
+                                     }
+                                 }).collect_view()}
+                             </select>
 
-                    <button
-                        type="button"
-                        class="rail-btn"
-                        title="Keyboard Shortcuts (?)"
-                        on:click=move |_| set_shortcuts_open.set(true)
-                    >
-                        {svg_icon(IC_KEYBOARD, 15, "currentColor")}
-                    </button>
+                             <button
+                                 type="button"
+                                 class="rail-btn"
+                                 title=tv("Keyboard Shortcuts (?)")
+                                 on:click=move |_| set_shortcuts_open.set(true)
+                             >
+                                 {svg_icon(IC_KEYBOARD, 15, "currentColor")}
+                             </button>
 
-                    <button
-                        type="button"
-                        class="rail-btn"
-                        title="Toggle Dark / Light theme"
-                        on:click=move |_| set_theme.update(|t| {
-                            *t = if t == "dark" { "light".to_string() } else { "dark".to_string() };
-                        })
-                    >
-                        {move || if theme.get() == "dark" {
-                            svg_icon(IC_SUN, 15, "currentColor")
-                        } else {
-                            svg_icon(IC_MOON, 15, "currentColor")
-                        }}
-                    </button>
-                </div>
-            </header>
+                             <button
+                                 type="button"
+                                 class="rail-btn"
+                                 title=tv("Toggle Dark / Light theme")
+                                 on:click=move |_| set_theme.update(|t| {
+                                     *t = if t == "dark" { "light".to_string() } else { "dark".to_string() };
+                                 })
+                             >
+                                 {move || if theme.get() == "dark" {
+                                     svg_icon(IC_SUN, 15, "currentColor")
+                                 } else {
+                                     svg_icon(IC_MOON, 15, "currentColor")
+                                 }}
+                             </button>
+                         </div>
+                     </header>
 
-            // Crash Recovery Banner (if a prior unsaved session exists)
-            <Show when=move || !recoverable_session.get().is_empty() && tabs.get().is_empty()>
-                <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 16px;background:rgba(59,130,246,0.14);border-bottom:1px solid rgba(59,130,246,0.35);font-size:13px">
-                    <span>
-                        "Recovered previous session ("
-                        {move || recoverable_session.get().len()}
-                        " document tab(s)). Would you like to restore?"
-                    </span>
-                    <div style="display:flex;gap:8px">
-                        <button
-                            type="button"
-                            class="btn btn-primary"
-                            on:click=move |_| {
-                                let saved = recoverable_session.get_untracked();
-                                set_recoverable_session.set(Vec::new());
-                                for item in saved {
-                                    open_path_with_tool(item.working_path, None);
-                                }
-                            }
-                        >
-                            "Restore Session"
-                        </button>
-                        <button
-                            type="button"
-                            class="btn"
-                            on:click=move |_| {
-                                set_recoverable_session.set(Vec::new());
-                                storage_remove(SESSION_STORAGE_KEY);
-                            }
-                        >
-                            "Dismiss"
-                        </button>
-                    </div>
-                </div>
-            </Show>
+                     // Crash Recovery Banner (if a prior unsaved session exists)
+                     <Show when=move || !recoverable_session.get().is_empty() && tabs.get().is_empty()>
+                         <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 16px;background:rgba(59,130,246,0.14);border-bottom:1px solid rgba(59,130,246,0.35);font-size:13px">
+                             <span>
+                                 {tv("Recovered previous session (")}
+                                 {move || recoverable_session.get().len()}
+                                 {tv(" document tab(s)). Would you like to restore?")}
+                             </span>
+                             <div style="display:flex;gap:8px">
+                                 <button
+                                     type="button"
+                                     class="btn btn-primary"
+                                     on:click=move |_| {
+                                         let saved = recoverable_session.get_untracked();
+                                         set_recoverable_session.set(Vec::new());
+                                         for item in saved {
+                                             open_path_with_tool(item.working_path, None);
+                                         }
+                                     }
+                                 >
+                                     {tv("Restore Session")}
+                                 </button>
+                                 <button
+                                     type="button"
+                                     class="btn"
+                                     on:click=move |_| {
+                                         set_recoverable_session.set(Vec::new());
+                                         storage_remove(SESSION_STORAGE_KEY);
+                                     }
+                                 >
+                                     {tv("Dismiss")}
+                                 </button>
+                             </div>
+                         </div>
+                     </Show>
 
-            // Main Active View (direct flex child matching styles.css)
-            <div style="flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden">
-                {move || {
-                    let view_id = active_tab_id.get();
-                    if view_id == "home" {
-                        view! {
-                            <HomeView
-                                lang=lang
-                                recent_files=recent_files
-                                on_open_file=open_file_dialog
-                                on_open_path=open_path_cb
-                                on_open_spaces=Callback::new(move |_| set_active_tab_id.set("spaces".to_string()))
-                                on_open_all_tools=Callback::new(move |_| set_active_tab_id.set("all_tools".to_string()))
-                                on_toggle_star=toggle_star_cb
-                                on_combine_files=combine_files_cb
-                                on_images_to_pdf=images_to_pdf_cb
-                                on_create_sample=create_sample_cb
-                                on_create_template=create_template_cb
-                                on_quick_action=quick_action_cb
-                            />
-                        }.into_any()
-                    } else if view_id == "all_tools" {
-                        view! {
-                            <AllToolsView
-                                lang=lang
-                                active_doc_name=active_doc_name
-                                on_select_tool=select_tool_from_dir
-                                on_back=Callback::new(move |_| set_active_tab_id.set("home".to_string()))
-                            />
-                        }.into_any()
-                    } else if view_id == "spaces" {
-                        view! {
-                            <PdfSpacesView
-                                on_open_pdf=open_path_cb
-                                on_status=set_status_msg
-                            />
-                        }.into_any()
-                    } else if let Some(current_tab) = active_tab_signal.get() {
-                        let tab_sig = Signal::derive(move || {
-                            active_tab_signal.get().unwrap_or_else(|| current_tab.clone())
-                        });
-                        view! {
-                            <DocumentStudio
-                                tab=tab_sig
-                                on_apply_edit=apply_edit_cb
-                                on_undo=undo_cb
-                                on_redo=redo_cb
-                                on_save=save_cb
-                                on_save_as=save_as_cb
-                                on_open_path=open_path_cb
-                                on_status=set_status_msg
-                            />
-                        }.into_any()
-                    } else {
-                        view! {
-                            <HomeView
-                                lang=lang
-                                recent_files=recent_files
-                                on_open_file=open_file_dialog
-                                on_open_path=open_path_cb
-                                on_open_spaces=Callback::new(move |_| set_active_tab_id.set("spaces".to_string()))
-                                on_open_all_tools=Callback::new(move |_| set_active_tab_id.set("all_tools".to_string()))
-                                on_toggle_star=toggle_star_cb
-                                on_combine_files=combine_files_cb
-                                on_images_to_pdf=images_to_pdf_cb
-                                on_create_sample=create_sample_cb
-                                on_create_template=create_template_cb
-                                on_quick_action=quick_action_cb
-                            />
-                        }.into_any()
-                    }
-                }}
-            </div>
+                     // Main Active View (direct flex child matching styles.css)
+                     <div style="flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden">
+                         {move || {
+                             let view_id = current_view.get();
+                             if view_id == "home" {
+                                 view! {
+                                     <HomeView
+                                         lang=lang
+                                         recent_files=recent_files
+                                         on_open_file=open_file_dialog
+                                         on_open_path=open_path_cb
+                                         on_open_spaces=Callback::new(move |_| set_active_tab_id.set("spaces".to_string()))
+                                         on_open_all_tools=Callback::new(move |_| set_active_tab_id.set("all_tools".to_string()))
+                                         on_toggle_star=toggle_star_cb
+                                         on_combine_files=combine_files_cb
+                                         on_images_to_pdf=images_to_pdf_cb
+                                         on_create_sample=create_sample_cb
+                                         on_create_template=create_template_cb
+                                         on_quick_action=quick_action_cb
+                                     />
+                                 }.into_any()
+                             } else if view_id == "all_tools" {
+                                 view! {
+                                     <AllToolsView
+                                         lang=lang
+                                         active_doc_name=active_doc_name
+                                         on_select_tool=select_tool_from_dir
+                                         on_back=Callback::new(move |_| set_active_tab_id.set("home".to_string()))
+                                     />
+                                 }.into_any()
+                             } else if view_id == "spaces" {
+                                 view! {
+                                     <PdfSpacesView
+                                         on_open_pdf=open_path_cb
+                                         on_status=set_status_msg
+                                     />
+                                 }.into_any()
+                             } else if let Some(mut last_seen) = active_tab_signal.get_untracked() {
+                              // While the view closes it must keep its own document and not repeat its tool
+                              last_seen.initial_tool = None;
+                              let tab_id = view_id.clone();
+                              let tab_sig = Signal::derive(move || {
+                                  tabs.with(|list| list.iter().find(|t| t.id == tab_id).cloned())
+                                      .unwrap_or_else(|| last_seen.clone())
+                              });
+                                 // These outlive the view: a slow task may finish after the user leaves the tab
+                                 let on_apply_edit = app_owner.get_value().with(|| {
+                                     let id = view_id.clone();
+                                     Callback::new(move |(path, label): (String, String)| {
+                                         apply_edit(id.clone(), path, label);
+                                     })
+                                 });
+                                 let on_tool_opened = app_owner.get_value().with(|| {
+                                     let id = view_id.clone();
+                                     Callback::new(move |()| {
+                                         set_tabs.update(|list| {
+                                             if let Some(t) = list.iter_mut().find(|t| t.id == id) {
+                                                 t.initial_tool = None;
+                                             }
+                                         });
+                                     })
+                                 });
+                                 view! {
+                                     <DocumentStudio
+                                         tab=tab_sig
+                                         on_apply_edit=on_apply_edit
+       on_tool_opened=on_tool_opened
+                                         on_undo=undo_cb
+                                         on_redo=redo_cb
+                                         on_save=save_cb
+                                         on_save_as=save_as_cb
+                                         on_open_path=open_path_cb
+                                         on_status=set_status_msg
+                                     />
+                                 }.into_any()
+                             } else {
+                                 view! {
+                                     <HomeView
+                                         lang=lang
+                                         recent_files=recent_files
+                                         on_open_file=open_file_dialog
+                                         on_open_path=open_path_cb
+                                         on_open_spaces=Callback::new(move |_| set_active_tab_id.set("spaces".to_string()))
+                                         on_open_all_tools=Callback::new(move |_| set_active_tab_id.set("all_tools".to_string()))
+                                         on_toggle_star=toggle_star_cb
+                                         on_combine_files=combine_files_cb
+                                         on_images_to_pdf=images_to_pdf_cb
+                                         on_create_sample=create_sample_cb
+                                         on_create_template=create_template_cb
+                                         on_quick_action=quick_action_cb
+                                     />
+                                 }.into_any()
+                             }
+                         }}
+                     </div>
 
-            // Bottom Status Bar
-            <footer class="status-bar">
-                <span class=move || match status.get().kind {
-                    StatusKind::Ok => "status-ok",
-                    StatusKind::Err => "status-err",
-                    StatusKind::Idle => "",
-                }>
-                    {move || status.get().text}
-                </span>
-                <span>
-                    "Paperbat 1.1.3 · "
-                    <kbd>"Ctrl+K"</kbd>" Command Palette · "
-                    <kbd>"?"</kbd>" Shortcuts"
-                </span>
-            </footer>
+                     // Bottom Status Bar
+                     <footer class="status-bar">
+                         <span class=move || match status.get().kind {
+                             StatusKind::Ok => "status-ok",
+                             StatusKind::Err => "status-err",
+                             StatusKind::Idle => "",
+                         }>
+                             {move || tp(&status.get().text)}
+                         </span>
+                         <span>
+                             "Quinti 1.1.3 · "
+                             <kbd>"Ctrl+K"</kbd>{tv(" Command Palette · ")}
+                             <kbd>"?"</kbd>{tv(" Shortcuts")}
+                         </span>
+                     </footer>
 
-            // Native OS Drag-and-Drop Overlay
-            <Show when=move || drag_hover.get()>
-                <div class="dropzone-overlay">
-                    <div class="dropzone-card">
-                        {svg_icon(IC_UPLOAD, 42, "#e5484d")}
-                        <h3>"Drop PDFs, Word (.docx), or Images Anywhere"</h3>
-                        <p>"PDF and Word documents open in a new tab · PNG, JPEG, and WebP convert to PDF"</p>
-                    </div>
-                </div>
-            </Show>
+                     // Native OS Drag-and-Drop Overlay
+                     <Show when=move || drag_hover.get()>
+                         <div class="dropzone-overlay">
+                             <div class="dropzone-card">
+                                 {svg_icon(IC_UPLOAD, 42, "#e5484d")}
+                                 <h3>{tv("Drop PDFs, Word (.docx), or Images Anywhere")}</h3>
+                                 <p>{tv("PDF and Word documents open in a new tab · PNG, JPEG, and WebP convert to PDF")}</p>
+                             </div>
+                         </div>
+                     </Show>
 
-            // Ctrl+K Command Palette Modal
-            <Show when=move || palette_open.get()>
-                <div class="modal-backdrop" on:click=move |_| set_palette_open.set(false)>
-                    <div class="modal" style="max-width:580px;width:92%" on:click=move |e| e.stop_propagation()>
-                        <div style="display:flex;align-items:center;gap:10px;padding-bottom:12px;border-bottom:1px solid var(--border)">
-                            {svg_icon(IC_SEARCH, 16, "#94a3b8")}
-                            <input
-                                type="text"
-                                autofocus=true
-                                placeholder=move || lang.get().command_palette_placeholder()
-                                prop:value=move || palette_query.get()
-                                on:input=move |ev| set_palette_query.set(event_target_value(&ev))
-                                style="flex:1;background:transparent;border:none;outline:none;color:var(--text);font-size:15px"
-                            />
-                            <kbd>"Esc"</kbd>
-                        </div>
-                        <div style="max-height:360px;overflow-y:auto;margin-top:8px;display:flex;flex-direction:column;gap:4px">
-                            {move || {
-                                let q = palette_query.get().to_ascii_lowercase();
-                                PALETTE_ITEMS
-                                    .iter()
-                                    .filter(|item| {
-                                        q.is_empty()
-                                            || item.title.to_ascii_lowercase().contains(&q)
-                                            || item.subtitle.to_ascii_lowercase().contains(&q)
-                                            || item.badge.to_ascii_lowercase().contains(&q)
-                                    })
-                                    .map(|item| {
-                                        let id = item.id;
-                                        view! {
-                                            <button
-                                                type="button"
-                                                class="tool-row"
-                                                style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-radius:8px"
-                                                on:click=move |_| run_command(id)
-                                            >
-                                                <div style="text-align:left">
-                                                    <div style="font-weight:600;font-size:13px">{item.title}</div>
-                                                    <div style="font-size:11px;color:var(--text-muted)">{item.subtitle}</div>
-                                                </div>
-                                                <span style="font-size:11px;padding:2px 8px;border-radius:999px;background:var(--bg-card);border:1px solid var(--border);color:var(--text-muted)">
-                                                    {item.badge}
-                                                </span>
-                                            </button>
-                                        }
-                                    })
-                                    .collect_view()
-                            }}
-                        </div>
-                    </div>
-                </div>
-            </Show>
+                     // Ctrl+K Command Palette Modal
+                     <Show when=move || palette_open.get()>
+                         <div class="modal-backdrop" on:click=move |_| set_palette_open.set(false)>
+                             <div class="modal" style="max-width:580px;width:92%" on:click=move |e| e.stop_propagation()>
+                                 <div style="display:flex;align-items:center;gap:10px;padding-bottom:12px;border-bottom:1px solid var(--border)">
+                                     {svg_icon(IC_SEARCH, 16, "#94a3b8")}
+                                     <input
+                                         type="text"
+                                         autofocus=true
+                                         placeholder=move || lang.get().command_palette_placeholder()
+                                         prop:value=move || palette_query.get()
+                                         on:input=move |ev| set_palette_query.set(event_target_value(&ev))
+                                         style="flex:1;background:transparent;border:none;outline:none;color:var(--text);font-size:15px"
+                                     />
+                                     <kbd>"Esc"</kbd>
+                                 </div>
+                                 <div style="max-height:360px;overflow-y:auto;margin-top:8px;display:flex;flex-direction:column;gap:4px">
+                                     {move || {
+                                         let q = palette_query.get().trim().to_lowercase();
+                                         PALETTE_ITEMS
+                                             .iter()
+                                             .filter(|item| {
+                                                 q.is_empty()
+                                                     || [item.title, item.subtitle, item.badge].iter().any(|text| {
+          text.to_lowercase().contains(&q) || t(text).to_lowercase().contains(&q)
+          })
+                                             })
+                                             .map(|item| {
+                                                 let id = item.id;
+                                                 view! {
+                                                     <button
+                                                         type="button"
+                                                         class="tool-row"
+                                                         style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-radius:8px"
+                                                         on:click=move |_| run_command(id)
+                                                     >
+                                                         <div style="text-align:left">
+                                                             <div style="font-weight:600;font-size:13px">{tv(item.title)}</div>
+                                                             <div style="font-size:11px;color:var(--text-muted)">{tv(item.subtitle)}</div>
+                                                         </div>
+                                                         <span style="font-size:11px;padding:2px 8px;border-radius:999px;background:var(--bg-card);border:1px solid var(--border);color:var(--text-muted)">
+                                                             {tv(item.badge)}
+                                                         </span>
+                                                     </button>
+                                                 }
+                                             })
+                                             .collect_view()
+                                     }}
+                                 </div>
+                             </div>
+                         </div>
+                     </Show>
 
-            // Keyboard Shortcuts Cheat Sheet Modal
-            <Show when=move || shortcuts_open.get()>
-                <div class="modal-backdrop" on:click=move |_| set_shortcuts_open.set(false)>
-                    <div class="modal" style="max-width:540px;width:92%" on:click=move |e| e.stop_propagation()>
-                        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
-                            <h3 style="margin:0">"Keyboard Shortcuts"</h3>
-                            <button type="button" class="mini-btn" on:click=move |_| set_shortcuts_open.set(false)>
-                                {svg_icon(IC_X, 15, "currentColor")}
-                            </button>
-                        </div>
-                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px 18px;font-size:13px">
-                            <div><kbd>"Ctrl+K"</kbd>" Command Palette"</div>
-                            <div><kbd>"Ctrl+O"</kbd>" Open PDF"</div>
-                            <div><kbd>"Ctrl+S"</kbd>" / "<kbd>"Ctrl+Shift+S"</kbd>" Save / As"</div>
-                            <div><kbd>"Ctrl+Z"</kbd>" / "<kbd>"Ctrl+Y"</kbd>" Undo / Redo"</div>
-                            <div><kbd>"Ctrl+F"</kbd>" Find in PDF"</div>
-                            <div><kbd>"Ctrl+D"</kbd>" Edit Properties"</div>
-                            <div><kbd>"Ctrl+P"</kbd>" Print PDF"</div>
-                            <div><kbd>"F11"</kbd>" / "<kbd>"Ctrl+L"</kbd>" Presentation Mode"</div>
-                            <div><kbd>"Ctrl+0"</kbd>" / "<kbd>"1"</kbd>" / "<kbd>"2"</kbd>" Fit / 100% / Width"</div>
-                            <div><kbd>"Pinch"</kbd>" / "<kbd>"Ctrl+Wheel"</kbd>" Smooth Zoom"</div>
-                            <div><kbd>"↑ ↓ ← →"</kbd>" / "<kbd>"Space"</kbd>" Scroll & Slides"</div>
-                            <div><kbd>"Ctrl+Shift+±"</kbd>" Rotate CW / CCW"</div>
-                            <div><kbd>"V"</kbd>" / "<kbd>"H"</kbd>" / "<kbd>"E"</kbd>" Select / Hand / Edit"</div>
-                            <div><kbd>"T"</kbd>" / "<kbd>"U"</kbd>" / "<kbd>"S"</kbd>" / "<kbd>"D"</kbd>" Annotate"</div>
-                            <div><kbd>"F4"</kbd>" / "<kbd>"F8"</kbd>" Toggle Sidebars"</div>
-                            <div><kbd>"Ctrl+W"</kbd>" / "<kbd>"?"</kbd>" Close Tab / Help"</div>
-                        </div>
-                    </div>
-                </div>
-            </Show>
-        </div>
-    }
+                     // Keyboard Shortcuts Cheat Sheet Modal
+                     <Show when=move || shortcuts_open.get()>
+                         <div class="modal-backdrop" on:click=move |_| set_shortcuts_open.set(false)>
+                             <div class="modal" style="max-width:540px;width:92%" on:click=move |e| e.stop_propagation()>
+                                 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
+                                     <h3 style="margin:0">{tv("Keyboard Shortcuts")}</h3>
+                                     <button type="button" class="mini-btn" on:click=move |_| set_shortcuts_open.set(false)>
+                                         {svg_icon(IC_X, 15, "currentColor")}
+                                     </button>
+                                 </div>
+                                 <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px 18px;font-size:13px">
+                                     <div><kbd>"Ctrl+K"</kbd>{tv(" Command Palette")}</div>
+                                     <div><kbd>"Ctrl+O"</kbd>{tv(" Open PDF")}</div>
+                                     <div><kbd>"Ctrl+S"</kbd>" / "<kbd>"Ctrl+Shift+S"</kbd>{tv(" Save / As")}</div>
+                                     <div><kbd>"Ctrl+Z"</kbd>" / "<kbd>"Ctrl+Y"</kbd>{tv(" Undo / Redo")}</div>
+                                     <div><kbd>"Ctrl+F"</kbd>{tv(" Find in PDF")}</div>
+                                     <div><kbd>"Ctrl+D"</kbd>{tv(" Edit Properties")}</div>
+                                     <div><kbd>"Ctrl+P"</kbd>{tv(" Print PDF")}</div>
+                                     <div><kbd>"F11"</kbd>" / "<kbd>"Ctrl+L"</kbd>{tv(" Presentation Mode")}</div>
+                                     <div><kbd>"Ctrl+0"</kbd>" / "<kbd>"1"</kbd>" / "<kbd>"2"</kbd>{tv(" Fit / 100% / Width")}</div>
+                                     <div><kbd>{tv("Pinch")}</kbd>" / "<kbd>"Ctrl+Wheel"</kbd>{tv(" Smooth Zoom")}</div>
+                                     <div><kbd>"↑ ↓ ← →"</kbd>" / "<kbd>{tv("Space")}</kbd>{tv(" Scroll & Slides")}</div>
+                                     <div><kbd>"Ctrl+Shift+±"</kbd>{tv(" Rotate CW / CCW")}</div>
+                                     <div><kbd>"V"</kbd>" / "<kbd>"H"</kbd>" / "<kbd>"E"</kbd>{tv(" Select / Hand / Edit")}</div>
+                                     <div><kbd>"T"</kbd>" / "<kbd>"U"</kbd>" / "<kbd>"S"</kbd>" / "<kbd>"D"</kbd>{tv(" Annotate")}</div>
+                                     <div><kbd>"F4"</kbd>" / "<kbd>"F8"</kbd>{tv(" Toggle Sidebars")}</div>
+                                     <div><kbd>"Ctrl+W"</kbd>" / "<kbd>"?"</kbd>{tv(" Close Tab / Help")}</div>
+                                 </div>
+                             </div>
+                         </div>
+                     </Show>
+                 </div>
+             }
 }

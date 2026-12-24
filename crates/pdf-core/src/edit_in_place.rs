@@ -1,3 +1,4 @@
+use crate::page::{displayed_size, overlay_on, user_to_displayed};
 use crate::{PdfError, Result, RgbColor};
 use image::{ColorType, codecs::jpeg::JpegEncoder};
 use lopdf::{
@@ -23,7 +24,7 @@ pub struct EditableTextBlock {
     pub y: f32,
     pub width: f32,
     pub height: f32,
-    /// Raw PDF points (bottom-left origin) for exact in-place rewriting
+    /// Points on the displayed page (bottom-left origin) for exact in-place rewriting
     pub pdf_x: f32,
     pub pdf_y: f32,
     pub font_name: String,
@@ -381,6 +382,27 @@ pub(crate) struct FontMetrics {
     pub(crate) descent_em: f32,
     /// Vertical writing mode (`Identity-V` and similar CMaps)
     pub(crate) is_vertical: bool,
+    /// Codes and widths are known for certain, not estimated
+    code_kind: CodeKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CodeKind {
+    /// One byte per character
+    Simple,
+    /// `Identity-H`: two bytes per character, the code is the CID
+    Identity,
+    /// Other CMaps and Type 3 fonts
+    Unknown,
+}
+
+/// One character code of a shown string.
+pub(crate) struct Code {
+    pub(crate) bytes: Vec<u8>,
+    /// Advance in thousandths of the font size, without character or word spacing
+    pub(crate) width: f32,
+    /// Word spacing applies
+    pub(crate) is_space: bool,
 }
 
 impl Default for FontMetrics {
@@ -400,11 +422,121 @@ impl Default for FontMetrics {
             ascent_em: 0.88,
             descent_em: 0.22,
             is_vertical: false,
+            code_kind: CodeKind::Unknown,
         }
     }
 }
 
+/// Advance widths of the standard fonts that PDF files may use without embedding them nor
+/// declaring their widths (characters 32 to 126).
+pub(crate) fn standard_width(font: &str, ch: char) -> Option<f32> {
+    const HELVETICA: [u16; 95] = [
+        278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556,
+        556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722,
+        722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722,
+        667, 944, 667, 667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556,
+        556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500,
+        500, 334, 260, 334, 584,
+    ];
+    const HELVETICA_BOLD: [u16; 95] = [
+        278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556,
+        556, 556, 556, 556, 556, 556, 556, 556, 333, 333, 584, 584, 584, 611, 975, 722, 722, 722,
+        722, 667, 611, 778, 722, 278, 556, 722, 611, 833, 722, 778, 667, 778, 722, 667, 611, 722,
+        667, 944, 667, 667, 611, 333, 278, 333, 584, 556, 333, 556, 611, 556, 611, 556, 333, 611,
+        611, 278, 278, 556, 278, 889, 611, 611, 611, 611, 389, 556, 333, 611, 556, 778, 556, 556,
+        500, 389, 280, 389, 584,
+    ];
+    let table = match font {
+        "Helvetica" | "Helvetica-Oblique" => &HELVETICA,
+        "Helvetica-Bold" | "Helvetica-BoldOblique" => &HELVETICA_BOLD,
+        "Courier" | "Courier-Bold" | "Courier-Oblique" | "Courier-BoldOblique" => {
+            return Some(600.0);
+        }
+        _ => return None,
+    };
+    // Accented letters are as wide as the plain ones, except for the dotless i.
+    let base = match fold_char(ch) {
+        'i' if !ch.is_ascii() => return Some(278.0),
+        plain if ch.is_uppercase() => plain.to_ascii_uppercase(),
+        plain => plain,
+    };
+    let index = (base as usize).checked_sub(32)?;
+    table.get(index).map(|w| f32::from(*w))
+}
+
+/// Lowercase without the accents used in Spanish and other Latin languages.
+pub(crate) fn fold_char(ch: char) -> char {
+    match ch.to_lowercase().next().unwrap_or(ch) {
+        'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' => 'a',
+        'é' | 'è' | 'ê' | 'ë' => 'e',
+        'í' | 'ì' | 'î' | 'ï' => 'i',
+        'ó' | 'ò' | 'ô' | 'ö' | 'õ' => 'o',
+        'ú' | 'ù' | 'û' | 'ü' => 'u',
+        'ñ' => 'n',
+        'ç' => 'c',
+        'ý' | 'ÿ' => 'y',
+        other => other,
+    }
+}
+
 impl FontMetrics {
+    pub(crate) fn is_bold(&self) -> bool {
+        self.is_bold
+    }
+
+    /// Split a string into character codes. The flag tells whether every width is certain; when
+    /// it is not, positions inside the string are only an estimate.
+    pub(crate) fn codes(
+        &self,
+        bytes: &[u8],
+        encoding: Option<&lopdf::Encoding<'_>>,
+    ) -> (Vec<Code>, bool) {
+        let step = if self.is_composite_2byte { 2 } else { 1 };
+        let mut exact = self.code_kind != CodeKind::Unknown
+            && !self.is_vertical
+            && bytes.len().is_multiple_of(step);
+        let codes = bytes
+            .chunks(step)
+            .map(|code| {
+                let text = || {
+                    decode_bytes_with_enc(code, encoding)
+                        .chars()
+                        .next()
+                        .unwrap_or('a')
+                };
+                let known = match (self.code_kind, code) {
+                    (CodeKind::Identity, [hi, lo]) => {
+                        let cid = u16::from_be_bytes([*hi, *lo]);
+                        let range = |r: &&(u16, u16, f32)| cid >= r.0 && cid <= r.1;
+                        self.cid_widths
+                            .get(&cid)
+                            .copied()
+                            .or_else(|| self.cid_ranges.iter().find(range).map(|r| r.2))
+                            .or(Some(self.default_width.unwrap_or(1000.0)))
+                    }
+                    (CodeKind::Simple, [byte]) if !self.simple_widths.is_empty() => {
+                        u16::from(*byte)
+                            .checked_sub(self.first_char)
+                            .and_then(|i| self.simple_widths.get(usize::from(i)).copied())
+                    }
+                    (CodeKind::Simple, [_]) => standard_width(&self.base_name, text()),
+                    _ => None,
+                };
+                exact &= known.is_some();
+                let width = known.unwrap_or_else(|| {
+                    let ch = text();
+                    self.measure_bytes_advance(code, &ch.to_string(), 1000.0, 0.0, 0.0, 1.0)
+                });
+                Code {
+                    bytes: code.to_vec(),
+                    width,
+                    is_space: code == b" ",
+                }
+            })
+            .collect();
+        (codes, exact)
+    }
+
     pub(crate) fn from_dict(
         doc: &Document,
         font_dict: &lopdf::Dictionary,
@@ -439,6 +571,9 @@ impl FontMetrics {
                 .and_then(|o| o.as_name().ok());
             metrics.is_vertical = enc_name.is_some_and(|n| n.ends_with(b"-V"));
             // Most Type0 fonts (Word, LibreOffice, Google Docs, Chrome) use 2-byte Identity-H CIDs
+            if enc_name == Some(b"Identity-H") {
+                metrics.code_kind = CodeKind::Identity;
+            }
             metrics.is_composite_2byte =
                 !matches!(enc_name, Some(b"WinAnsiEncoding" | b"MacRomanEncoding"));
 
@@ -504,6 +639,9 @@ impl FontMetrics {
                 }
             }
         } else {
+            if subtype != b"Type3" {
+                metrics.code_kind = CodeKind::Simple;
+            }
             if subtype == b"Type3"
                 && let Ok(fm_entry) = font_dict.get(b"FontMatrix")
                 && let Some(Object::Array(arr)) = resolve_obj(doc, fm_entry)
@@ -651,7 +789,10 @@ impl FontMetrics {
     }
 }
 
-fn decode_bytes_with_enc(bytes: &[u8], encoding: Option<&lopdf::Encoding<'_>>) -> String {
+pub(crate) fn decode_bytes_with_enc(
+    bytes: &[u8],
+    encoding: Option<&lopdf::Encoding<'_>>,
+) -> String {
     if let Some(enc) = encoding
         && let Ok(s) = Document::decode_text(enc, bytes)
     {
@@ -852,6 +993,7 @@ struct RawTextRun {
     descent: f32,
     eff_size: f32,
     angle_deg: f32,
+    origin: (f32, f32),
     font_name: String,
     font_family: String,
     is_bold: bool,
@@ -876,6 +1018,20 @@ struct MergedLineBlock {
     is_italic: bool,
     color: RgbColor,
     dominant_chars: usize,
+    /// Baseline angle and start of the first run, to rewrite tilted text where it was
+    angle_deg: f32,
+    origin: (f32, f32),
+}
+
+impl MergedLineBlock {
+    /// Where to write a replacement: the left end of a level line, or the start of a tilted one.
+    fn start(&self) -> (f32, f32) {
+        if self.angle_deg.abs() < 2.0 {
+            (self.x0, self.y_baseline)
+        } else {
+            self.origin
+        }
+    }
 }
 
 fn inspect_page_internal(
@@ -883,15 +1039,10 @@ fn inspect_page_internal(
     page_id: ObjectId,
     page_1based: u32,
 ) -> Result<(PageEditableContent, Vec<MergedLineBlock>)> {
-    let vb = page_visible_box(doc, page_id);
-    let rotation = page_rotation(doc, page_id);
-    let raw_w = (vb[2] - vb[0]).abs().max(1.0);
-    let raw_h = (vb[3] - vb[1]).abs().max(1.0);
-    let (page_w, page_h) = if rotation == 90 || rotation == 270 {
-        (raw_h, raw_w)
-    } else {
-        (raw_w, raw_h)
-    };
+    // Everything is measured in displayed page space: cropped, rotated, origin at bottom-left.
+    let (page_w, page_h) = displayed_size(doc, page_id);
+    let vb = [0.0, 0.0, page_w, page_h];
+    let rotation = 0;
 
     // Collect page font encodings and exact glyph width tables
     let fonts_map = doc.get_page_fonts(page_id).unwrap_or_default();
@@ -949,7 +1100,10 @@ fn inspect_page_internal(
     let content_bytes = doc.get_page_content(page_id);
     let content = Content::decode(&content_bytes)?;
 
-    let mut gs = GraphicsState::default();
+    let mut gs = GraphicsState {
+        ctm: user_to_displayed(doc, page_id),
+        ..Default::default()
+    };
     let mut gs_stack: Vec<GraphicsState> = Vec::new();
     let mut tm: [f32; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
     let mut tlm: [f32; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
@@ -1135,6 +1289,7 @@ fn inspect_page_internal(
                         descent: eff_size * metrics.descent_em,
                         eff_size,
                         angle_deg,
+                        origin: (px0, py0),
                         font_name: metrics.base_name.clone(),
                         font_family: metrics.family.clone(),
                         is_bold: metrics.is_bold,
@@ -1293,6 +1448,8 @@ fn inspect_page_internal(
                 is_italic: run.is_italic,
                 color: run.color,
                 dominant_chars: run_chars,
+                angle_deg: run.angle_deg,
+                origin: run.origin,
             });
         }
 
@@ -1465,8 +1622,8 @@ fn append_replacement_text_ops(
     ops: &mut Vec<Operation>,
     font_key: &str,
     size: f32,
-    px: f32,
-    py: f32,
+    (px, py): (f32, f32),
+    angle_deg: f32,
     color: RgbColor,
     new_text: &str,
 ) {
@@ -1484,7 +1641,11 @@ fn append_replacement_text_ops(
         vec![Object::Name(font_key.as_bytes().to_vec()), size.into()],
     ));
     ops.push(Operation::new("TL", vec![line_leading.into()]));
-    ops.push(Operation::new("Td", vec![px.into(), py.into()]));
+    let (sin, cos) = angle_deg.to_radians().sin_cos();
+    ops.push(Operation::new(
+        "Tm",
+        [cos, sin, -sin, cos, px, py].map(Object::from).to_vec(),
+    ));
 
     for (line_idx, line) in lines.iter().enumerate() {
         if line_idx > 0 {
@@ -1529,9 +1690,7 @@ pub fn edit_text_block_in_place(
         });
     };
 
-    let vb = page_visible_box(&doc, page_id);
-    let page_w = (vb[2] - vb[0]).abs().max(1.0);
-    let page_h = (vb[3] - vb[1]).abs().max(1.0);
+    let (page_w, page_h) = displayed_size(&doc, page_id);
 
     let (_, merged_lines) = inspect_page_internal(&doc, page_id, page_1based)?;
     let target_block = merged_lines
@@ -1543,6 +1702,7 @@ pub fn edit_text_block_in_place(
 
     let mut content = doc.get_and_decode_page_content(page_id)?;
     blank_text_operations(&mut content.operations, &target_block.op_indices)?;
+    let mut content = overlay_on(&doc, page_id, content.operations);
 
     if !new_text.trim().is_empty() {
         let font_key = ensure_edit_standard_font(
@@ -1555,13 +1715,14 @@ pub fn edit_text_block_in_place(
         let size = new_font_size
             .unwrap_or(target_block.eff_size)
             .clamp(4.0, 144.0);
+        let start = target_block.start();
         let px = match new_x_norm {
-            Some(nx) => vb[0] + nx.clamp(0.0, 0.98) * page_w,
-            None => target_block.x0,
+            Some(nx) => nx.clamp(0.0, 0.98) * page_w,
+            None => start.0,
         };
         let py = match new_y_norm {
-            Some(ny) => vb[1] + (page_h - ny.clamp(0.0, 0.98) * page_h - size * 0.88).max(4.0),
-            None => target_block.y_baseline,
+            Some(ny) => (page_h - ny.clamp(0.0, 0.98) * page_h - size * 0.88).max(4.0),
+            None => start.1,
         };
         let color = new_color.map(RgbColor::clamp).unwrap_or(target_block.color);
 
@@ -1569,13 +1730,14 @@ pub fn edit_text_block_in_place(
             &mut content.operations,
             &font_key,
             size,
-            px,
-            py,
+            (px, py),
+            target_block.angle_deg,
             color,
             new_text,
         );
     }
 
+    content.operations.push(Operation::new("Q", vec![]));
     doc.change_page_content(page_id, content.encode()?)?;
     crate::save_doc_atomic(&mut doc, output)?;
     Ok(())
@@ -1644,6 +1806,7 @@ pub fn find_and_replace_text(
 
         let mut content = doc.get_and_decode_page_content(page_id)?;
         let mut page_hits = 0usize;
+        let mut rewritten = Vec::new();
         for lb in matching {
             let occ = lb.text.matches(find).count();
             if occ == 0 {
@@ -1662,11 +1825,11 @@ pub fn find_and_replace_text(
                     lb.is_italic,
                 )?;
                 append_replacement_text_ops(
-                    &mut content.operations,
+                    &mut rewritten,
                     &font_key,
                     lb.eff_size.clamp(4.0, 144.0),
-                    lb.x0,
-                    lb.y_baseline,
+                    lb.start(),
+                    lb.angle_deg,
                     lb.color,
                     &updated,
                 );
@@ -1675,6 +1838,9 @@ pub fn find_and_replace_text(
         }
 
         if page_hits > 0 {
+            let mut content = overlay_on(&doc, page_id, content.operations);
+            content.operations.extend(rewritten);
+            content.operations.push(Operation::new("Q", vec![]));
             doc.change_page_content(page_id, content.encode()?)?;
             replaced += page_hits;
         }

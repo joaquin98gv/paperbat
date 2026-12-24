@@ -2,6 +2,7 @@
 
 mod app;
 mod components;
+mod es;
 mod i18n;
 mod icons;
 mod tauri_api;

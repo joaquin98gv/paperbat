@@ -1,5 +1,8 @@
-use crate::{Result, inspect_pdf};
+use crate::redact::page_layout;
+use crate::tables::{Block, Row, Table, decimal_separator, page_blocks, parse_number};
+use crate::{PdfError, Result, inspect_pdf};
 use lopdf::Document;
+use serde::{Deserialize, Serialize};
 use std::fmt::Write as FmtWrite;
 use std::io::Write as IoWrite;
 use std::path::Path;
@@ -17,7 +20,7 @@ fn document_title(path: &Path) -> String {
     path.file_stem()
         .map(|s| s.to_string_lossy().to_string())
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "Untitled Document".to_string())
+        .unwrap_or_else(|| "Documento".to_string())
 }
 
 fn extract_page_paragraphs(raw: &str) -> Vec<String> {
@@ -84,11 +87,11 @@ pub fn export_to_markdown(input: &Path, output: &Path) -> Result<usize> {
     let _ = writeln!(md, "# {title}");
 
     for page_num in 1..=total {
-        let _ = writeln!(md, "\n## Page {page_num}\n");
+        let _ = writeln!(md, "\n## Página {page_num}\n");
         let raw = doc.extract_text(&[page_num]).unwrap_or_default();
         let paragraphs = extract_page_paragraphs(&raw);
         if paragraphs.is_empty() {
-            let _ = writeln!(md, "_(No extractable text on this page)_");
+            let _ = writeln!(md, "_(Página sin texto)_");
         } else {
             for (idx, para) in paragraphs.iter().enumerate() {
                 if idx > 0 {
@@ -115,7 +118,7 @@ pub fn export_to_html(input: &Path, output: &Path) -> Result<usize> {
     let _ = write!(
         html,
         r#"<!DOCTYPE html>
-<html lang="en">
+<html>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -167,14 +170,11 @@ pub fn export_to_html(input: &Path, output: &Path) -> Result<usize> {
 
     for page_num in 1..=total {
         let _ = writeln!(html, r#"<section class="page" data-page="{page_num}">"#);
-        let _ = writeln!(html, "  <h2>Page {page_num}</h2>");
+        let _ = writeln!(html, "  <h2>Página {page_num}</h2>");
         let raw = doc.extract_text(&[page_num]).unwrap_or_default();
         let paragraphs = extract_page_paragraphs(&raw);
         if paragraphs.is_empty() {
-            let _ = writeln!(
-                html,
-                r#"  <p class="empty">(No extractable text on this page)</p>"#
-            );
+            let _ = writeln!(html, r#"  <p class="empty">(Página sin texto)</p>"#);
         } else {
             for para in paragraphs {
                 let _ = writeln!(html, "  <p>{}</p>", escape_html(&para));
@@ -206,13 +206,288 @@ const DOCUMENT_RELS_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalo
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>
 "#;
 
-/// Export a PDF to a valid Office Open XML `.docx` archive with properly escaped paragraphs
-/// and page breaks — 100% pure Rust with zero external dependencies.
+/// Text left where a page has none.
+const EMPTY_PAGE: &str = "(Página sin texto)";
+
+fn docx_paragraph(body: &mut String, text: &str, bold: bool, size: f32) {
+    let text = escape_xml_and_strip_ctrl(text);
+    let bold = if bold { "<w:b/>" } else { "" };
+    // Half points
+    let size = (size * 2.0).round().clamp(12.0, 96.0);
+    let _ = writeln!(
+        body,
+        r#"    <w:p><w:pPr><w:spacing w:after="80"/></w:pPr><w:r><w:rPr>{bold}<w:sz w:val="{size}"/></w:rPr><w:t xml:space="preserve">{text}</w:t></w:r></w:p>"#
+    );
+}
+
+fn docx_table(body: &mut String, table: &Table) {
+    // Column widths in proportion to their longest text, over the width between margins.
+    let lengths = column_lengths(table, 6, 40);
+    let total: usize = lengths.iter().sum();
+    let widths: Vec<usize> = lengths.iter().map(|l| l * 9026 / total.max(1)).collect();
+    body.push_str(r#"    <w:tbl><w:tblPr><w:tblW w:w="9026" w:type="dxa"/><w:tblBorders>"#);
+    for side in ["top", "left", "bottom", "right", "insideH", "insideV"] {
+        let _ = write!(
+            body,
+            r#"<w:{side} w:val="single" w:sz="4" w:space="0" w:color="BFBFBF"/>"#
+        );
+    }
+    body.push_str("</w:tblBorders></w:tblPr><w:tblGrid>");
+    for width in &widths {
+        let _ = write!(body, r#"<w:gridCol w:w="{width}"/>"#);
+    }
+    body.push_str("</w:tblGrid>\n");
+    for row in &table.rows {
+        body.push_str("      <w:tr>");
+        let bold = if row.bold { "<w:b/>" } else { "" };
+        for (cell, width) in row.cells.iter().zip(&widths) {
+            let text = escape_xml_and_strip_ctrl(cell);
+            let _ = write!(
+                body,
+                r#"<w:tc><w:tcPr><w:tcW w:w="{width}" w:type="dxa"/></w:tcPr><w:p><w:r><w:rPr>{bold}<w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">{text}</w:t></w:r></w:p></w:tc>"#
+            );
+        }
+        body.push_str("</w:tr>\n");
+    }
+    // Word needs a paragraph between two tables and before the end of the document.
+    body.push_str("    </w:tbl>\n    <w:p/>\n");
+}
+
+fn column_lengths(table: &Table, min: usize, max: usize) -> Vec<usize> {
+    (0..table.columns.len())
+        .map(|c| {
+            let longest = table.rows.iter().map(|r| r.cells[c].chars().count()).max();
+            longest.unwrap_or(0).clamp(min, max)
+        })
+        .collect()
+}
+
+/// Result of [`export_to_xlsx`].
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct XlsxReport {
+    pub tables: usize,
+    pub rows: usize,
+    /// Pages without any text: probably scanned, they need OCR first
+    pub pages_without_text: Vec<u32>,
+}
+
+/// Export the tables of a PDF to an Excel workbook, one sheet per table. A table that goes on
+/// in the next page is a single sheet. The text outside the tables goes in its own sheet.
+pub fn export_to_xlsx(input: &Path, output: &Path) -> Result<XlsxReport> {
+    let doc = Document::load(input)?;
+    let mut report = XlsxReport::default();
+    let mut tables: Vec<Table> = Vec::new();
+    let mut loose = Table {
+        columns: vec![(0.0, 1.0); 2],
+        ..Default::default()
+    };
+    // Whether the last table reached the end of the previous page
+    let mut last_table_page = 0;
+    for (page_num, page_id) in doc.get_pages() {
+        let blocks = page_blocks(&page_layout(&doc, page_id)?);
+        if blocks.is_empty() {
+            report.pages_without_text.push(page_num);
+        }
+        let mut first = true;
+        for block in blocks {
+            let mut table = match block {
+                Block::Line { text, bold, .. } => {
+                    let cells = vec![page_num.to_string(), text];
+                    loose.rows.push(Row { cells, bold });
+                    continue;
+                }
+                Block::Table(table) => table,
+            };
+            let previous = tables.last_mut().filter(|previous| {
+                first
+                    && last_table_page + 1 == page_num
+                    && previous.columns.len() == table.columns.len()
+                    && previous
+                        .columns
+                        .iter()
+                        .zip(&table.columns)
+                        .all(|(a, b)| a.0 < b.1 && b.0 < a.1)
+            });
+            first = false;
+            last_table_page = page_num;
+            match previous {
+                Some(previous) => {
+                    // The header is usually repeated on every page.
+                    let header = previous.rows.first().map(|r| r.cells.clone());
+                    if table.rows.first().map(|r| r.cells.clone()) == header {
+                        table.rows.remove(0);
+                    }
+                    previous.rows.append(&mut table.rows);
+                }
+                None => tables.push(table),
+            }
+        }
+    }
+    if tables.is_empty() && loose.rows.is_empty() {
+        return Err(PdfError::InvalidInput(
+            "The document has no text; recognize it first (OCR)".into(),
+        ));
+    }
+    report.tables = tables.len();
+    report.rows = tables.iter().map(|t| t.rows.len()).sum();
+
+    let mut sheets: Vec<(String, Table)> = tables
+        .into_iter()
+        .enumerate()
+        .map(|(i, table)| (format!("Tabla {}", i + 1), table))
+        .collect();
+    if !loose.rows.is_empty() {
+        let cells = vec!["Página".to_string(), "Texto".to_string()];
+        loose.rows.insert(0, Row { cells, bold: true });
+        sheets.push(("Texto".to_string(), loose));
+    }
+    write_xlsx(&sheets, output)?;
+    Ok(report)
+}
+
+/// `A`, `B`, ... `Z`, `AA`...
+fn column_name(mut index: usize) -> String {
+    let mut name = String::new();
+    loop {
+        name.insert(0, char::from(b'A' + (index % 26) as u8));
+        if index < 26 {
+            return name;
+        }
+        index = index / 26 - 1;
+    }
+}
+
+fn write_xlsx(sheets: &[(String, Table)], output: &Path) -> Result<()> {
+    const HEAD: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
+    const MAIN: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    const OFFICE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    const PACKAGE: &str = "http://schemas.openxmlformats.org/package/2006";
+    const TYPES: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml";
+
+    let cells = sheets
+        .iter()
+        .flat_map(|(_, t)| &t.rows)
+        .flat_map(|r| &r.cells);
+    let decimal = decimal_separator(cells.map(String::as_str));
+    let mut files: Vec<(String, String)> = Vec::new();
+    let (mut types, mut names, mut links) = (String::new(), String::new(), String::new());
+    for (i, (name, table)) in sheets.iter().enumerate() {
+        let n = i + 1;
+        let _ = write!(
+            types,
+            r#"<Override PartName="/xl/worksheets/sheet{n}.xml" ContentType="{TYPES}.worksheet+xml"/>"#
+        );
+        let _ = write!(
+            names,
+            r#"<sheet name="{name}" sheetId="{n}" r:id="rId{n}"/>"#
+        );
+        let _ = write!(
+            links,
+            r#"<Relationship Id="rId{n}" Type="{OFFICE}/worksheet" Target="worksheets/sheet{n}.xml"/>"#
+        );
+        let mut sheet = format!(r#"{HEAD}<worksheet xmlns="{MAIN}"><cols>"#);
+        for (c, length) in column_lengths(table, 8, 60).into_iter().enumerate() {
+            let c = c + 1;
+            let width = length + 2;
+            let _ = write!(
+                sheet,
+                r#"<col min="{c}" max="{c}" width="{width}" customWidth="1"/>"#
+            );
+        }
+        sheet.push_str("</cols><sheetData>");
+        for (r, row) in table.rows.iter().enumerate() {
+            let r = r + 1;
+            let _ = write!(sheet, r#"<row r="{r}">"#);
+            for (c, cell) in row.cells.iter().enumerate().filter(|(_, c)| !c.is_empty()) {
+                let at = format!("{}{r}", column_name(c));
+                // Styles come in pairs: normal and bold
+                let bold = usize::from(row.bold);
+                if let Some(number) = parse_number(cell, decimal) {
+                    let format = match (number.decimals, number.grouped) {
+                        (2, false) => 1,
+                        (0, true) => 2,
+                        (2, true) => 3,
+                        _ => 0,
+                    };
+                    let style = format * 2 + bold;
+                    let _ = write!(
+                        sheet,
+                        r#"<c r="{at}" s="{style}"><v>{}</v></c>"#,
+                        number.plain
+                    );
+                } else {
+                    let text = escape_xml_and_strip_ctrl(cell);
+                    let _ = write!(
+                        sheet,
+                        r#"<c r="{at}" s="{bold}" t="inlineStr"><is><t xml:space="preserve">{text}</t></is></c>"#
+                    );
+                }
+            }
+            sheet.push_str("</row>");
+        }
+        sheet.push_str("</sheetData></worksheet>");
+        files.push((format!("xl/worksheets/sheet{n}.xml"), sheet));
+    }
+
+    let styles_id = sheets.len() + 1;
+    let mut formats = String::new();
+    // Built-in formats: General, 0.00, #,##0 and #,##0.00
+    for format in [0, 2, 3, 4] {
+        for font in [0, 1] {
+            let _ = write!(
+                formats,
+                r#"<xf numFmtId="{format}" fontId="{font}" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/>"#
+            );
+        }
+    }
+    files.extend([
+        (
+            "[Content_Types].xml".to_string(),
+            format!(
+                r#"{HEAD}<Types xmlns="{PACKAGE}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="{TYPES}.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="{TYPES}.styles+xml"/>{types}</Types>"#
+            ),
+        ),
+        (
+            "_rels/.rels".to_string(),
+            format!(
+                r#"{HEAD}<Relationships xmlns="{PACKAGE}/relationships"><Relationship Id="rId1" Type="{OFFICE}/officeDocument" Target="xl/workbook.xml"/></Relationships>"#
+            ),
+        ),
+        (
+            "xl/workbook.xml".to_string(),
+            format!(r#"{HEAD}<workbook xmlns="{MAIN}" xmlns:r="{OFFICE}"><sheets>{names}</sheets></workbook>"#),
+        ),
+        (
+            "xl/_rels/workbook.xml.rels".to_string(),
+            format!(
+                r#"{HEAD}<Relationships xmlns="{PACKAGE}/relationships">{links}<Relationship Id="rId{styles_id}" Type="{OFFICE}/styles" Target="styles.xml"/></Relationships>"#
+            ),
+        ),
+        (
+            "xl/styles.xml".to_string(),
+            format!(
+                r#"{HEAD}<styleSheet xmlns="{MAIN}"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="8">{formats}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>"#
+            ),
+        ),
+    ]);
+
+    let mut zip = ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    for (name, content) in files {
+        zip.start_file(name, options)?;
+        zip.write_all(content.as_bytes())?;
+    }
+    let bytes = zip.finish()?.into_inner();
+    crate::write_atomic(output, |file| Ok(file.write_all(&bytes)?))
+}
+
+/// Export a PDF to a Word document (`.docx`) with its text, its tables and page breaks.
 /// Returns the number of pages exported.
 pub fn export_to_docx(input: &Path, output: &Path) -> Result<usize> {
     let doc = Document::load(input)?;
-    let total = doc.get_pages().len() as u32;
     let title = document_title(input);
+    let pages = doc.get_pages();
+    let total = pages.len();
 
     let mut body = String::with_capacity(4096);
     body.push_str(
@@ -229,29 +504,18 @@ pub fn export_to_docx(input: &Path, output: &Path) -> Result<usize> {
         r#"    <w:p><w:pPr><w:spacing w:after="240"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="32"/></w:rPr><w:t xml:space="preserve">{escaped_title}</w:t></w:r></w:p>"#
     );
 
-    for page_num in 1..=total {
+    for (page_num, page_id) in pages {
         if page_num > 1 {
             body.push_str("    <w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>\n");
         }
-
-        let _ = writeln!(
-            body,
-            r#"    <w:p><w:pPr><w:spacing w:before="120" w:after="140"/></w:pPr><w:r><w:rPr><w:b/><w:color w:val="556070"/><w:sz w:val="22"/></w:rPr><w:t xml:space="preserve">Page {page_num}</w:t></w:r></w:p>"#
-        );
-
-        let raw = doc.extract_text(&[page_num]).unwrap_or_default();
-        let paragraphs = extract_page_paragraphs(&raw);
-        if paragraphs.is_empty() {
-            body.push_str(
-                "    <w:p><w:r><w:rPr><w:i/><w:color w:val=\"888888\"/></w:rPr><w:t xml:space=\"preserve\">(No extractable text on this page)</w:t></w:r></w:p>\n",
-            );
-        } else {
-            for para in paragraphs {
-                let escaped = escape_xml_and_strip_ctrl(&para);
-                let _ = writeln!(
-                    body,
-                    r#"    <w:p><w:pPr><w:spacing w:after="120"/></w:pPr><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t xml:space="preserve">{escaped}</w:t></w:r></w:p>"#
-                );
+        let blocks = page_blocks(&page_layout(&doc, page_id)?);
+        if blocks.is_empty() {
+            docx_paragraph(&mut body, EMPTY_PAGE, false, 11.0);
+        }
+        for block in blocks {
+            match block {
+                Block::Line { text, bold, size } => docx_paragraph(&mut body, &text, bold, size),
+                Block::Table(table) => docx_table(&mut body, &table),
             }
         }
     }
@@ -283,5 +547,5 @@ pub fn export_to_docx(input: &Path, output: &Path) -> Result<usize> {
     zip.write_all(body.as_bytes())?;
 
     zip.finish()?;
-    Ok(total as usize)
+    Ok(total)
 }

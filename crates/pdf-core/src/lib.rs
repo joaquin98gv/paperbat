@@ -3,10 +3,14 @@
 pub mod annotate;
 pub mod compress;
 pub mod convert;
+mod document;
 pub mod edit_in_place;
 pub mod export_docs;
+mod field_appearance;
 pub mod forms_bookmarks;
 pub mod inspect;
+mod layout;
+pub mod ocr;
 pub mod organize;
 mod page;
 pub mod pro_tools;
@@ -14,6 +18,7 @@ pub mod protect;
 pub mod redact;
 pub mod render;
 pub mod sign;
+mod tables;
 
 use thiserror::Error;
 
@@ -21,6 +26,9 @@ use thiserror::Error;
 pub enum PdfError {
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+
+    #[error("Text recognition: {0}")]
+    Ocr(String),
 
     #[error("PDF structure error: {0}")]
     Lopdf(#[from] lopdf::Error),
@@ -61,7 +69,7 @@ pub(crate) fn write_atomic(
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| std::path::Path::new("."));
     let seq = ATOMIC_SAVE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let tmp = parent.join(format!(".paperbat-write-{}-{seq}.tmp", std::process::id()));
+    let tmp = parent.join(format!(".quinti-write-{}-{seq}.tmp", std::process::id()));
 
     let write_res = (|| -> Result<()> {
         let mut file = std::fs::File::create(&tmp)?;
@@ -89,7 +97,9 @@ pub use edit_in_place::{
     EditableImageBlock, EditableTextBlock, PageEditableContent, delete_pdf_image,
     edit_text_block_in_place, find_and_replace_text, inspect_page_elements, replace_pdf_image,
 };
-pub use export_docs::{export_to_docx, export_to_html, export_to_markdown};
+pub use export_docs::{
+    XlsxReport, export_to_docx, export_to_html, export_to_markdown, export_to_xlsx,
+};
 pub use forms_bookmarks::{
     BookmarkItem, FormFieldInfo, PreflightReport, burst_pdf, fill_form_fields, insert_blank_page,
     insert_image_on_page, list_bookmarks, list_form_fields, preflight_audit,
@@ -97,6 +107,7 @@ pub use forms_bookmarks::{
 pub use inspect::{
     PageInfo, PdfMetadata, SearchHit, extract_text, inspect_pdf, search_text, unlock_pdf,
 };
+pub use ocr::{OcrReport, ocr_languages, ocr_pdf};
 pub use organize::{
     PageTransform, merge_pdfs, parse_page_ranges, reorder_and_transform, rotate_pages, split_pdf,
 };
@@ -106,7 +117,7 @@ pub use pro_tools::{
     crop_pages, sanitize_metadata, summarize_pdf, update_metadata,
 };
 pub use protect::protect_pdf;
-pub use redact::add_redact_rect;
+pub use redact::{RedactReport, add_redact_rect, redact_text};
 pub use render::{
     ImageExportFormat, RenderedPage, export_pages_to_images, render_page_png,
     render_page_png_from_bytes,

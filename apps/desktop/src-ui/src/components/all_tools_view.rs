@@ -1,4 +1,4 @@
-use crate::i18n::Lang;
+use crate::i18n::{Lang, t, tp, tv};
 use crate::icons::*;
 use leptos::prelude::*;
 
@@ -101,6 +101,22 @@ const ALL_TOOLS_CATEGORIES: &[ToolCategory] = &[
                 color: "#2563eb",
                 keywords: &["word", "docx", "convert", "export", "document"],
                 icon: IC_FILE,
+            },
+            ToolDef {
+                id: "export_xlsx",
+                label: "Export to Excel (.xlsx)",
+                description: "Turn the tables of the PDF into a spreadsheet, one sheet per table.",
+                color: "#22c55e",
+                keywords: &["excel", "xlsx", "table", "tabla", "planilla", "spreadsheet"],
+                icon: IC_GRID,
+            },
+            ToolDef {
+                id: "ocr",
+                label: "Recognize Text (OCR)",
+                description: "Make scanned pages searchable. Offline, nothing leaves your computer.",
+                color: "#38bdf8",
+                keywords: &["ocr", "scan", "escaneado", "texto", "text"],
+                icon: IC_SCAN,
             },
             ToolDef {
                 id: "export_md",
@@ -349,7 +365,7 @@ pub fn AllToolsView(
     let total_count: usize = ALL_TOOLS_CATEGORIES.iter().map(|c| c.tools.len()).sum();
 
     let filtered_categories = Signal::derive(move || {
-        let q = query.get().trim().to_ascii_lowercase();
+        let q = query.get().trim().to_lowercase();
         let cat_filter = active_category.get();
 
         ALL_TOOLS_CATEGORIES
@@ -363,9 +379,12 @@ pub fn AllToolsView(
                         .iter()
                         .copied()
                         .filter(|tool| {
-                            tool.label.to_ascii_lowercase().contains(&q)
-                                || tool.description.to_ascii_lowercase().contains(&q)
-                                || cat.title.to_ascii_lowercase().contains(&q)
+                            [tool.label, tool.description, cat.title]
+                                .iter()
+                                .any(|text| {
+                                    text.to_lowercase().contains(&q)
+                                        || t(text).to_lowercase().contains(&q)
+                                })
                                 || tool.keywords.iter().any(|kw| kw.contains(q.as_str()))
                         })
                         .collect()
@@ -397,16 +416,16 @@ pub fn AllToolsView(
                                 type="button"
                                 class="btn btn-sm"
                                 on:click=move |_| on_back.run(())
-                                title="Back"
+                                title=tv("Back")
                             >
                                 {svg_icon(IC_ARROW_LEFT, 14, "currentColor")}
-                                <span>"Back"</span>
+                                <span>{tv("Back")}</span>
                             </button>
                             <h1 class="all-tools-title">{move || lang.get().all_tools()}</h1>
                             {move || {
                                 active_doc_name.get().map(|doc| {
                                     view! {
-                                        <span class="organize-badge accent" title="Tools will open directly on this PDF">
+                                        <span class="organize-badge accent" title=tv("Tools will open directly on this PDF")>
                                             {svg_icon(IC_FILE, 12, "currentColor")}
                                             <span>{format!(" {doc}")}</span>
                                         </span>
@@ -415,7 +434,7 @@ pub fn AllToolsView(
                             }}
                         </div>
                         <p class="all-tools-subtitle">
-                            {format!("{total_count} tools for editing, converting, organizing, and securing PDFs.")}
+                            {tp(&format!("{total_count} tools for editing, converting, organizing, and securing PDFs."))}
                         </p>
                     </div>
 
@@ -423,8 +442,8 @@ pub fn AllToolsView(
                         type="button"
                         class="rail-btn"
                         on:click=move |_| on_back.run(())
-                        title="Close All Tools"
-                        aria-label="Close All Tools"
+                        title=tv("Close All Tools")
+                        aria-label=tv("Close All Tools")
                     >
                         {svg_icon(IC_X, 16, "currentColor")}
                     </button>
@@ -438,21 +457,21 @@ pub fn AllToolsView(
                             autofocus=true
                             prop:value=move || query.get()
                             on:input=move |ev| set_query.set(event_target_value(&ev))
-                            placeholder="Search tools (e.g. sign, merge, docx, redact, bates)…"
+                            placeholder=tv("Search tools (e.g. sign, merge, docx, redact, bates)…")
                         />
                         <Show when=move || !query.get().is_empty()>
                             <button
                                 type="button"
                                 class="all-tools-clear-btn"
                                 on:click=move |_| set_query.set(String::new())
-                                aria-label="Clear search"
+                                aria-label=tv("Clear search")
                             >
                                 {svg_icon(IC_X, 14, "currentColor")}
                             </button>
                         </Show>
                     </div>
 
-                    <div class="all-tools-pills" role="tablist" aria-label="Tool categories">
+                    <div class="all-tools-pills" role="tablist" aria-label=tv("Tool categories")>
                         <button
                             type="button"
                             role="tab"
@@ -460,7 +479,7 @@ pub fn AllToolsView(
                             class=move || if active_category.get() == "all" { "all-tools-pill active" } else { "all-tools-pill" }
                             on:click=move |_| set_active_category.set("all")
                         >
-                            {format!("All ({total_count})")}
+                            {tp(&format!("All ({total_count})"))}
                         </button>
                         {ALL_TOOLS_CATEGORIES
                             .iter()
@@ -475,7 +494,7 @@ pub fn AllToolsView(
                                         class=move || if active_category.get() == cid { "all-tools-pill active" } else { "all-tools-pill" }
                                         on:click=move |_| set_active_category.set(cid)
                                     >
-                                        {title}
+                                        {tv(title)}
                                     </button>
                                 }
                             })
@@ -485,12 +504,12 @@ pub fn AllToolsView(
 
                 <Show when=move || !query.get().trim().is_empty()>
                     <div style="font-size:12px;color:var(--text-muted)">
-                        "Showing "
+                        {tv("Showing ")}
                         <strong>{move || match_count.get()}</strong>
                         {move || {
                             let c = match_count.get();
                             let trimmed = query.get().trim().to_string();
-                            format!(" tool{} matching \u{201C}{trimmed}\u{201D}", if c == 1 { "" } else { "s" })
+                            tp(&format!(" tool{} matching \u{201C}{trimmed}\u{201D}", if c == 1 { "" } else { "s" }))
                         }}
                     </div>
                 </Show>
@@ -503,10 +522,10 @@ pub fn AllToolsView(
                             <div class="all-tools-empty">
                                 <div style="opacity:0.5">{svg_icon(IC_SEARCH, 26, "currentColor")}</div>
                                 <strong style="color:var(--text);font-size:14px">
-                                    {format!("No tools match \u{201C}{q_display}\u{201D}")}
+                                    {tp(&format!("No tools match \u{201C}{q_display}\u{201D}"))}
                                 </strong>
                                 <p style="font-size:12.5px">
-                                    "Try searching for \u{201C}merge\u{201D}, \u{201C}sign\u{201D}, \u{201C}word\u{201D}, \u{201C}compress\u{201D}, or \u{201C}redact\u{201D}."
+                                    {tv("Try searching for \u{201C}merge\u{201D}, \u{201C}sign\u{201D}, \u{201C}word\u{201D}, \u{201C}compress\u{201D}, or \u{201C}redact\u{201D}.")}
                                 </p>
                                 <button
                                     type="button"
@@ -516,7 +535,7 @@ pub fn AllToolsView(
                                         set_active_category.set("all");
                                     }
                                 >
-                                    "Reset filters"
+                                    {tv("Reset filters")}
                                 </button>
                             </div>
                         }
@@ -528,7 +547,7 @@ pub fn AllToolsView(
                                 view! {
                                     <section class="all-tools-category">
                                         <div class="all-tools-category-header">
-                                            <h2>{cat_title}</h2>
+                                            <h2>{tv(cat_title)}</h2>
                                             <span class="all-tools-category-count">{count}</span>
                                         </div>
                                         <div class="all-tools-grid">
@@ -549,8 +568,8 @@ pub fn AllToolsView(
                                                                 {svg_icon(tool.icon, 19, "currentColor")}
                                                             </div>
                                                             <div class="all-tools-card-body">
-                                                                <span class="all-tools-card-title">{tool.label}</span>
-                                                                <span class="all-tools-card-desc">{tool.description}</span>
+                                                                <span class="all-tools-card-title">{tv(tool.label)}</span>
+                                                                <span class="all-tools-card-desc">{tv(tool.description)}</span>
                                                             </div>
                                                         </button>
                                                     }

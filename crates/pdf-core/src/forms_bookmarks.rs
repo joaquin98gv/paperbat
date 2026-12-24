@@ -42,7 +42,7 @@ pub struct PreflightReport {
     pub score: u8,
 }
 
-fn decode_pdf_string(bytes: &[u8]) -> String {
+pub(crate) fn decode_pdf_string(bytes: &[u8]) -> String {
     if bytes.len() >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF {
         let u16s: Vec<u16> = bytes[2..]
             .as_chunks::<2>()
@@ -121,7 +121,7 @@ fn page_box(doc: &Document, page_id: ObjectId) -> [f32; 4] {
     [0.0, 0.0, 595.0, 842.0]
 }
 
-fn collect_named_dests(doc: &Document) -> HashMap<String, Object> {
+pub(crate) fn collect_named_dests(doc: &Document) -> HashMap<String, Object> {
     let mut map = HashMap::new();
     let Some(cat) = catalog_dict(doc) else {
         return map;
@@ -575,13 +575,16 @@ pub fn fill_form_fields(
         } else {
             if let Ok(dict) = doc.get_object_mut(field_id).and_then(Object::as_dict_mut) {
                 dict.set("V", lopdf::text_string(new_val));
-                dict.remove(b"AP");
                 updated += 1;
             }
-            for &kid_id in &field.widget_kid_ids {
-                if let Ok(kdict) = doc.get_object_mut(kid_id).and_then(Object::as_dict_mut) {
-                    kdict.remove(b"AP");
-                }
+            // Drawn here too: many viewers (and printers) ignore /NeedAppearances
+            let widgets = if field.widget_kid_ids.is_empty() {
+                std::slice::from_ref(&field_id)
+            } else {
+                field.widget_kid_ids.as_slice()
+            };
+            for &widget in widgets {
+                crate::field_appearance::write(&mut doc, widget, new_val);
             }
         }
     }

@@ -5,12 +5,13 @@ mod mcp;
 use clap::{Parser, Subcommand, ValueEnum};
 use pdf_core::{
     CompressOptions, CompressPreset, CropMargins, HeaderFooterConfig, ImageExportFormat,
-    NormalizedRect, add_header_footer_bates, add_watermark, burst_pdf, compare_pdfs, compress_pdf,
-    create_sample_pdf, crop_pages, export_pages_to_images, export_to_docx, export_to_html,
-    export_to_markdown, extract_text, fill_form_fields, images_to_pdf, insert_blank_page,
-    insert_image_on_page, inspect_pdf, list_bookmarks, list_form_fields, merge_pdfs,
-    parse_page_ranges, preflight_audit, protect_pdf, rotate_pages, sanitize_metadata, search_text,
-    split_pdf, stamp_signature_png, summarize_pdf, unlock_pdf,
+    NormalizedRect, add_header_footer_bates, add_redact_rect, add_watermark, burst_pdf,
+    compare_pdfs, compress_pdf, create_sample_pdf, crop_pages, export_pages_to_images,
+    export_to_docx, export_to_html, export_to_markdown, export_to_xlsx, extract_text,
+    fill_form_fields, images_to_pdf, insert_blank_page, insert_image_on_page, inspect_pdf,
+    list_bookmarks, list_form_fields, merge_pdfs, ocr_pdf, parse_page_ranges, preflight_audit,
+    protect_pdf, redact_text, rotate_pages, sanitize_metadata, search_text, split_pdf,
+    stamp_signature_png, summarize_pdf, unlock_pdf,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -18,9 +19,9 @@ use std::process::ExitCode;
 
 #[derive(Parser)]
 #[command(
-    name = "paperbat",
+    name = "quinti",
     version,
-    about = "Paperbat — Free, fast, 100% offline Adobe Acrobat alternative & MCP server in pure Rust"
+    about = "Quinti — Free, fast, 100% offline Adobe Acrobat alternative & MCP server in pure Rust"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -173,6 +174,41 @@ enum Commands {
     /// Export a PDF to a valid Office Open XML (.docx) Word document
     ExportDocx {
         input: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// Export the tables of a PDF to an Excel workbook (.xlsx)
+    ExportXlsx {
+        input: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// Add searchable text to scanned pages (offline, uses the recognizer built into Windows)
+    Ocr {
+        input: PathBuf,
+        /// Language of the document
+        #[arg(long, default_value = "es")]
+        lang: String,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// Permanently remove a text everywhere in the document, or an area of a page
+    Redact {
+        input: PathBuf,
+        /// Text to remove (repeatable); case and accents are ignored
+        #[arg(long, required_unless_present = "rect", conflicts_with = "rect")]
+        text: Vec<String>,
+        /// Area as x,y,width,height from the top left corner, in fractions of the page (0 to 1)
+        #[arg(
+            long,
+            value_delimiter = ',',
+            num_args = 4,
+            allow_negative_numbers = true
+        )]
+        rect: Option<Vec<f32>>,
+        /// Page of the area
+        #[arg(long, default_value_t = 1, requires = "rect")]
+        page: u32,
         #[arg(short, long)]
         output: PathBuf,
     },
@@ -526,6 +562,71 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let pages = export_to_docx(&input, &output)?;
             println!("Exported {pages} pages to DOCX -> {}", output.display());
         }
+        Commands::ExportXlsx { input, output } => {
+            let report = export_to_xlsx(&input, &output)?;
+            println!(
+                "Exported {} table(s), {} row(s) -> {}",
+                report.tables,
+                report.rows,
+                output.display()
+            );
+            if !report.pages_without_text.is_empty() {
+                eprintln!(
+                    "Warning: no text on page(s) {:?}; run `ocr` first",
+                    report.pages_without_text
+                );
+            }
+        }
+        Commands::Ocr {
+            input,
+            lang,
+            output,
+        } => {
+            let report = ocr_pdf(&input, &lang, &output)?;
+            println!(
+                "Recognized {} word(s) on {} page(s) [{}] -> {}",
+                report.words,
+                report.pages.len(),
+                report.language,
+                output.display()
+            );
+        }
+        Commands::Redact {
+            input,
+            text,
+            rect,
+            page,
+            output,
+        } => {
+            if let Some([x, y, width, height]) = rect.as_deref() {
+                let area = NormalizedRect {
+                    x: *x,
+                    y: *y,
+                    width: *width,
+                    height: *height,
+                };
+                add_redact_rect(&input, page, area, &output)?;
+                println!("Redacted an area of page {page} -> {}", output.display());
+            } else {
+                let report = redact_text(&input, &text, &output)?;
+                println!(
+                    "Redacted {} occurrence(s) on page(s) {:?} and {} other copies -> {}",
+                    report.matches,
+                    report.pages,
+                    report.other_copies,
+                    output.display()
+                );
+                if !report.pages_without_text.is_empty() {
+                    eprintln!(
+                        "Warning: page(s) {:?} have no text and were not searched; run `ocr` first",
+                        report.pages_without_text
+                    );
+                }
+                if report.has_attachments {
+                    eprintln!("Warning: the attached files were not searched");
+                }
+            }
+        }
         Commands::ExportMd { input, output } => {
             let pages = export_to_markdown(&input, &output)?;
             println!("Exported {pages} pages to Markdown -> {}", output.display());
@@ -608,6 +709,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 &HeaderFooterConfig {
                     header_text: header,
                     footer_text: footer,
+                    page_label: None,
                     include_page_numbers: page_numbers,
                     bates_prefix: prefix,
                     bates_start: start,
@@ -796,7 +898,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// Windows gives the main thread 1 MiB of stack, too little to parse this many subcommands in
+/// debug builds or to follow deeply nested documents.
 fn main() -> ExitCode {
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(run_cli)
+        .ok()
+        .and_then(|thread| thread.join().ok())
+        .unwrap_or(ExitCode::FAILURE)
+}
+
+fn run_cli() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

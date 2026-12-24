@@ -1,3 +1,4 @@
+use crate::i18n::{t, tp, tv};
 use crate::icons::*;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
@@ -333,27 +334,27 @@ pub fn SignatureModal(on_apply: Callback<String>, on_close: Callback<()>) -> imp
                 class="modal"
                 role="dialog"
                 aria-modal="true"
-                aria-label="Create Signature"
+                aria-label=tv("Create Signature")
                 on:click=move |ev| ev.stop_propagation()
             >
                 <div class="modal-header">
-                    <h3>"Add Signature"</h3>
+                    <h3>{tv("Add Signature")}</h3>
                     <button
                         type="button"
                         class="mini-btn"
                         on:click=move |_| on_close.run(())
-                        aria-label="Close signature modal"
+                        aria-label=tv("Close signature modal")
                     >
                         {svg_icon(IC_X, 16, "currentColor")}
                     </button>
                 </div>
 
                 <p style="color:var(--text-muted);font-size:12px;line-height:1.45">
-                    "Draw with a mouse or stylus, or type your name. Transparent background preserved."
+                    {tv("Draw with a mouse or stylus, or type your name. Transparent background preserved.")}
                 </p>
 
                 <div class="sig-controls-row">
-                    <div class="sig-tabs" role="tablist" aria-label="Signature input mode">
+                    <div class="sig-tabs" role="tablist" aria-label=tv("Signature input mode")>
                         <button
                             type="button"
                             role="tab"
@@ -362,7 +363,7 @@ pub fn SignatureModal(on_apply: Callback<String>, on_close: Callback<()>) -> imp
                             on:click=move |_| set_mode.set(SigMode::Draw)
                         >
                             {svg_icon(IC_PEN, 13, "currentColor")}
-                            <span>"Draw"</span>
+                            <span>{tv("Draw")}</span>
                         </button>
                         <button
                             type="button"
@@ -372,17 +373,17 @@ pub fn SignatureModal(on_apply: Callback<String>, on_close: Callback<()>) -> imp
                             on:click=move |_| set_mode.set(SigMode::Type)
                         >
                             {svg_icon(IC_TYPE, 13, "currentColor")}
-                            <span>"Type"</span>
+                            <span>{tv("Type")}</span>
                         </button>
                     </div>
 
                     <div class="sig-swatch-group">
-                        <span style="font-size:12px;color:var(--text-muted)">"Ink:"</span>
+                        <span style="font-size:12px;color:var(--text-muted)">{tv("Ink:")}</span>
                         {INK_COLORS
                             .iter()
                             .map(|c| {
                                 let hex = c.hex;
-                                let name = c.name;
+                                let name = t(c.name);
                                 view! {
                                     <button
                                         type="button"
@@ -390,7 +391,7 @@ pub fn SignatureModal(on_apply: Callback<String>, on_close: Callback<()>) -> imp
                                         on:click=move |_| set_ink_color.set(hex)
                                         style=format!("background:{hex}")
                                         title=name
-                                        aria-label=format!("Ink color {name}")
+                                        aria-label=tp(&format!("Ink color {name}"))
                                     />
                                 }
                             })
@@ -402,7 +403,7 @@ pub fn SignatureModal(on_apply: Callback<String>, on_close: Callback<()>) -> imp
                     SigMode::Draw => view! {
                         <div class="sig-controls-row">
                             <label class="sig-thickness-group" for="sig-stroke-slider">
-                                <span>"Thickness:"</span>
+                                <span>{tv("Thickness:")}</span>
                                 <input
                                     id="sig-stroke-slider"
                                     type="range"
@@ -430,7 +431,7 @@ pub fn SignatureModal(on_apply: Callback<String>, on_close: Callback<()>) -> imp
                                     on:click=undo_last_stroke
                                 >
                                     {svg_icon(IC_UNDO, 13, "currentColor")}
-                                    <span>"Undo"</span>
+                                    <span>{tv("Undo")}</span>
                                 </button>
                                 <button
                                     type="button"
@@ -439,7 +440,7 @@ pub fn SignatureModal(on_apply: Callback<String>, on_close: Callback<()>) -> imp
                                     on:click=clear_action
                                 >
                                     {svg_icon(IC_TRASH, 13, "currentColor")}
-                                    <span>"Clear"</span>
+                                    <span>{tv("Clear")}</span>
                                 </button>
                             </div>
                         </div>
@@ -469,7 +470,7 @@ pub fn SignatureModal(on_apply: Callback<String>, on_close: Callback<()>) -> imp
                                 autofocus=true
                                 prop:value=move || typed_name.get()
                                 on:input=move |ev| set_typed_name.set(event_target_value(&ev))
-                                placeholder="Type your full name (e.g. Alex Morgan)…"
+                                placeholder=tv("Type your full name (e.g. Alex Morgan)…")
                                 on:keydown=move |ev| {
                                     if ev.key() == "Enter" && can_confirm.get_untracked() {
                                         ev.prevent_default();
@@ -479,12 +480,12 @@ pub fn SignatureModal(on_apply: Callback<String>, on_close: Callback<()>) -> imp
                             />
                         </div>
 
-                        <div class="sig-style-grid" role="radiogroup" aria-label="Signature font style">
+                        <div class="sig-style-grid" role="radiogroup" aria-label=tv("Signature font style")>
                             {TYPE_STYLES
                                 .iter()
                                 .map(|st| {
                                     let sid = st.id;
-                                    let label = st.label;
+                                    let label = t(st.label);
                                     let family = st.font_family;
                                     let fstyle = st.font_style;
                                     let fweight = st.font_weight;
@@ -506,10 +507,10 @@ pub fn SignatureModal(on_apply: Callback<String>, on_close: Callback<()>) -> imp
                                                 }
                                             >
                                                 {move || {
-                                                    let t = typed_name.get();
-                                                    let trimmed = t.trim();
+                                                    let typed = typed_name.get();
+                                                    let trimmed = typed.trim();
                                                     if trimmed.is_empty() {
-                                                        "Alex Morgan".to_string()
+                                                        t("Alex Morgan").to_string()
                                                     } else {
                                                         trimmed.to_string()
                                                     }
@@ -538,10 +539,10 @@ pub fn SignatureModal(on_apply: Callback<String>, on_close: Callback<()>) -> imp
                                 }
                             >
                                 {move || {
-                                    let t = typed_name.get();
-                                    let trimmed = t.trim();
+                                    let typed = typed_name.get();
+                                    let trimmed = typed.trim();
                                     if trimmed.is_empty() {
-                                        "Your signature preview".to_string()
+                                        t("Your signature preview").to_string()
                                     } else {
                                         trimmed.to_string()
                                     }
@@ -568,7 +569,7 @@ pub fn SignatureModal(on_apply: Callback<String>, on_close: Callback<()>) -> imp
                             disabled=move || typed_name.get().is_empty()
                             on:click=clear_action
                         >
-                            "Clear"
+                            {tv("Clear")}
                         </button>
                     </Show>
                     <button
@@ -576,7 +577,7 @@ pub fn SignatureModal(on_apply: Callback<String>, on_close: Callback<()>) -> imp
                         class="btn"
                         on:click=move |_| on_close.run(())
                     >
-                        "Cancel"
+                        {tv("Cancel")}
                     </button>
                     <button
                         type="button"
@@ -584,7 +585,7 @@ pub fn SignatureModal(on_apply: Callback<String>, on_close: Callback<()>) -> imp
                         disabled=move || !can_confirm.get()
                         on:click=move |_| confirm_action()
                     >
-                        "Place on Page"
+                        {tv("Place on Page")}
                     </button>
                 </div>
             </div>

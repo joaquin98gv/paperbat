@@ -1,18 +1,18 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Paperbat",
+  "productName": "Quinti",
   "version": "1.1.3",
-  "identifier": "dev.paperbat.pdf",
+  "identifier": "io.github.joaquin98gv.quinti",
   "build": {
-    "beforeDevCommand": "trunk serve --config ../src-ui/Trunk.toml",
+    "beforeDevCommand": "trunk serve --config src-ui/Trunk.toml",
     "devUrl": "http://127.0.0.1:1420",
-    "beforeBuildCommand": "trunk build --release --config ../src-ui/Trunk.toml",
+    "beforeBuildCommand": "trunk build --release --config src-ui/Trunk.toml",
     "frontendDist": "../dist"
   },
   "app": {
     "windows": [
       {
-        "title": "Paperbat — Free Offline PDF Studio",
+        "title": "Quinti — Estudio de PDF sin internet",
         "width": 1320,
         "height": 860,
         "minWidth": 900,
@@ -28,8 +28,8 @@
   "bundle": {
     "active": true,
     "targets": ["nsis", "msi"],
-    "shortDescription": "Free, 100% offline Adobe Acrobat alternative built in pure Rust",
-    "longDescription": "Read, edit text and images in place, organize, merge, split, compress, sign, protect (AES-256), redact, compare, and export PDFs to Word/Markdown/HTML completely offline.",
+    "shortDescription": "Estudio de PDF que funciona sin internet",
+    "longDescription": "Edita, une, divide, firma, protege, tacha, reconoce texto (OCR), compara y exporta PDF a Word y Excel, todo en tu equipo y sin internet.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -39,8 +39,8 @@
     "fileAssociations": [
       {
         "ext": ["pdf"],
-        "name": "PDF Document",
-        "description": "Portable Document Format (.pdf)",
+        "name": "Documento PDF",
+        "description": "Documento PDF",
         "mimeType": "application/pdf",
         "role": "Editor"
       }
@@ -48,7 +48,8 @@
     "windows": {
       "nsis": {
         "installerIcon": "icons/icon.ico",
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "languages": ["Spanish"]
       }
     }
   }

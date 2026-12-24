@@ -24,9 +24,9 @@ jobs:
       - name: Format check
         run: cargo fmt --all -- --check
       - name: Clippy (pdf-core + cli)
-        run: cargo clippy --locked -p pdf-core -p paperbat-cli --all-targets -- -D warnings
+        run: cargo clippy --locked -p pdf-core -p quinti-cli --all-targets -- -D warnings
       - name: Test (pdf-core + cli)
-        run: cargo test --locked -p pdf-core -p paperbat-cli
+        run: cargo test --locked -p pdf-core -p quinti-cli
 
   rust-wasm-ui:
     runs-on: ubuntu-latest

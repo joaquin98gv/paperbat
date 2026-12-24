@@ -63,6 +63,15 @@ pub(crate) fn displayed_to_user(doc: &Document, page_id: ObjectId) -> [f32; 6] {
 /// are in displayed page space. The caller appends its operations and one closing `Q`.
 pub(crate) fn begin_overlay(doc: &Document, page_id: ObjectId) -> Result<Content<Vec<Operation>>> {
     let original = doc.get_and_decode_page_content(page_id)?.operations;
+    Ok(overlay_on(doc, page_id, original))
+}
+
+/// Same as [`begin_overlay`] over already modified page operations.
+pub(crate) fn overlay_on(
+    doc: &Document,
+    page_id: ObjectId,
+    original: Vec<Operation>,
+) -> Content<Vec<Operation>> {
     let mut operations = Vec::with_capacity(original.len() + 8);
     operations.push(Operation::new("q", vec![]));
     let mut depth = 0usize;
@@ -83,7 +92,14 @@ pub(crate) fn begin_overlay(doc: &Document, page_id: ObjectId) -> Result<Content
         "cm",
         matrix.iter().map(|v| (*v).into()).collect(),
     ));
-    Ok(Content { operations })
+    Content { operations }
+}
+
+/// Matrix from PDF user space to displayed page space.
+pub(crate) fn user_to_displayed(doc: &Document, page_id: ObjectId) -> [f32; 6] {
+    // `displayed_to_user` is always a rotation plus a translation, so its transpose inverts it.
+    let [a, b, c, d, e, f] = displayed_to_user(doc, page_id);
+    [a, c, b, d, -(a * e + b * f), -(c * e + d * f)]
 }
 
 /// Names of the appearance states of a widget other than `Off`.

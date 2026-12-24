@@ -5,9 +5,10 @@ use lopdf::{Dictionary, Document, Object, ObjectId, Stream, dictionary};
 use pdf_core::{
     CompressOptions, CompressPreset, CropMargins, HeaderFooterConfig, NormPoint, NormalizedRect,
     RgbColor, add_freehand_ink, add_header_footer_bates, add_highlight_rect, add_redact_rect,
-    add_sticky_note, add_text_annotation, add_watermark, compress_pdf, crop_pages, extract_text,
-    fill_form_fields, insert_blank_page, list_form_fields, merge_pdfs, render_page_png,
-    rotate_pages, split_pdf, stamp_signature_png, update_metadata,
+    add_sticky_note, add_text_annotation, add_watermark, compress_pdf, crop_pages,
+    edit_text_block_in_place, extract_text, fill_form_fields, find_and_replace_text,
+    insert_blank_page, inspect_page_elements, list_bookmarks, list_form_fields, merge_pdfs,
+    render_page_png, rotate_pages, split_pdf, stamp_signature_png, update_metadata,
 };
 use std::collections::HashMap;
 use std::io::Cursor;
@@ -125,6 +126,7 @@ fn accented_text_is_written_correctly() {
     let cfg = HeaderFooterConfig {
         header_text: Some(SPANISH.into()),
         footer_text: None,
+        page_label: None,
         include_page_numbers: false,
         bates_prefix: None,
         bates_start: 1,
@@ -313,4 +315,177 @@ fn compression_leaves_images_with_custom_decode_alone() {
     let options = CompressOptions::from_preset(CompressPreset::Extreme);
     let report = compress_pdf(&input, options, &d.join("out.pdf")).unwrap();
     assert_eq!(report.images_recompressed, 0);
+}
+
+/// Two pages, a bookmark per page (one by name) and a form field per page.
+fn structured_pdf(path: &Path) {
+    let mut doc = Document::with_version("1.7");
+    let pages = doc.new_object_id();
+    let font = doc.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
+        "Encoding" => "WinAnsiEncoding",
+    });
+    let outlines = doc.new_object_id();
+    let items = [doc.new_object_id(), doc.new_object_id()];
+    let mut kids: Vec<Object> = Vec::new();
+    let mut fields: Vec<Object> = Vec::new();
+    for (i, text) in ["PUBLIC", "HIDDENPAGE"].iter().enumerate() {
+        let content = format!("BT /F1 12 Tf 20 100 Td ({text}) Tj ET").into_bytes();
+        let content = doc.add_object(Stream::new(dictionary! {}, content));
+        let page = doc.new_object_id();
+        let field = doc.add_object(dictionary! {
+            "FT" => "Tx", "T" => Object::string_literal(format!("field{i}")), "Subtype" => "Widget",
+            "V" => Object::string_literal(format!("VALUE{text}")), "P" => page,
+            "Rect" => vec![20.into(), 20.into(), 280.into(), 50.into()],
+        });
+        doc.objects.insert(
+            page,
+            dictionary! {
+                "Type" => "Page", "Parent" => pages, "Contents" => content,
+                "MediaBox" => vec![0.into(), 0.into(), 300.into(), 200.into()],
+                "Resources" => dictionary! { "Font" => dictionary! { "F1" => font } },
+                "Annots" => vec![field.into()],
+            }
+            .into(),
+        );
+        let mut item =
+            dictionary! { "Title" => Object::string_literal(*text), "Parent" => outlines };
+        if i == 0 {
+            item.set("Dest", vec![page.into(), "Fit".into()]);
+            item.set("Next", items[1]);
+        } else {
+            item.set("Dest", Object::string_literal("second"));
+            item.set("Prev", items[0]);
+        }
+        doc.objects.insert(items[i], item.into());
+        kids.push(page.into());
+        fields.push(field.into());
+    }
+    let dests = dictionary! { "second" => vec![kids[1].clone(), "Fit".into()] };
+    let root = dictionary! { "First" => items[0], "Last" => items[1], "Count" => 2 };
+    doc.objects.insert(outlines, root.into());
+    let node = dictionary! { "Type" => "Pages", "Count" => 2, "Kids" => kids };
+    doc.objects.insert(pages, node.into());
+    let catalog = doc.add_object(dictionary! {
+        "Type" => "Catalog", "Pages" => pages, "Outlines" => outlines, "Dests" => dests,
+        "AcroForm" => dictionary! { "Fields" => fields },
+    });
+    doc.trailer.set("Root", catalog);
+    doc.save(path).unwrap();
+}
+
+#[test]
+fn merging_keeps_bookmarks_and_form_fields() {
+    let d = dir("merge_structure");
+    let (a, b, out) = (d.join("uno.pdf"), d.join("dos.pdf"), d.join("out.pdf"));
+    structured_pdf(&a);
+    structured_pdf(&b);
+    merge_pdfs(&[a, b], &out).unwrap();
+    let marks: Vec<(String, u32, Option<u32>)> = list_bookmarks(&out)
+        .unwrap()
+        .into_iter()
+        .map(|m| (m.title, m.depth, m.page_number))
+        .collect();
+    let mark = |t: &str, depth, page| (t.to_string(), depth, Some(page));
+    assert_eq!(
+        marks,
+        [
+            mark("uno", 0, 1),
+            mark("PUBLIC", 1, 1),
+            mark("HIDDENPAGE", 1, 2),
+            mark("dos", 0, 3),
+            mark("PUBLIC", 1, 3),
+            mark("HIDDENPAGE", 1, 4),
+        ]
+    );
+    let names: Vec<String> = list_form_fields(&out)
+        .unwrap()
+        .into_iter()
+        .map(|f| f.name)
+        .collect();
+    assert_eq!(names, ["field0", "field1", "field0_2", "field1_2"]);
+}
+
+#[test]
+fn extracted_pages_do_not_carry_the_dropped_ones() {
+    let d = dir("split_leak");
+    let (input, out) = (d.join("in.pdf"), d.join("out.pdf"));
+    structured_pdf(&input);
+    split_pdf(&input, "1", &out).unwrap();
+    let doc = Document::load(&out).unwrap();
+    let pages = doc
+        .objects
+        .values()
+        .filter(|o| matches!(o.type_name(), Ok(b"Page")))
+        .count();
+    assert_eq!(pages, 1);
+    let dump = doc
+        .objects
+        .values()
+        .map(|o| match o {
+            Object::Stream(s) => {
+                String::from_utf8_lossy(&s.get_plain_content().unwrap()).into_owned()
+            }
+            other => format!("{other:?}"),
+        })
+        .collect::<String>();
+    assert!(!dump.contains("(HIDDENPAGE) Tj"));
+    let fields = list_form_fields(&out).unwrap();
+    assert_eq!(fields.len(), 1);
+    assert_eq!(list_bookmarks(&out).unwrap()[0].page_number, Some(1));
+}
+
+#[test]
+fn filled_fields_are_visible() {
+    let d = dir("appearance");
+    let (input, out) = (d.join("in.pdf"), d.join("out.pdf"));
+    structured_pdf(&input);
+    let values = HashMap::from([("field0".to_string(), "MMMMMMMM".to_string())]);
+    fill_form_fields(&input, &values, &out).unwrap();
+    let img = render(&out, 1);
+    let field_area = image::imageops::crop_imm(&img, 20, 150, 260, 30).to_image();
+    assert!(has_ink(&field_area));
+}
+
+#[test]
+fn text_edited_on_a_rotated_page_stays_upright() {
+    for (rotate, matrix) in [
+        (0, "1 0 0 1 60 150"),
+        (90, "0 1 -1 0 60 60"),
+        (180, "-1 0 0 -1 240 60"),
+        (270, "0 -1 1 0 200 140"),
+    ] {
+        let d = dir(&format!("edit{rotate}"));
+        let (input, out) = (d.join("in.pdf"), d.join("out.pdf"));
+        inherited_pdf(
+            &input,
+            &format!(") Tj {matrix} Tm (MMM) Tj ( MMM"),
+            dictionary! { "Rotate" => rotate },
+        );
+        let before = inspect_page_elements(&input, 1).unwrap().text_blocks;
+        assert_eq!(before.len(), 1, "rotation {rotate}");
+        assert_eq!(before[0].text, "MMM MMM");
+        for (what, edited) in [("edit", true), ("replace", false)] {
+            if edited {
+                let op = before[0].op_index;
+                edit_text_block_in_place(
+                    &input, 1, op, "MMM MMX", None, None, None, None, false, &out,
+                )
+                .unwrap();
+            } else {
+                find_and_replace_text(&input, "MMM MMM", "MMM MMX", None, &out).unwrap();
+            }
+            let after = &inspect_page_elements(&out, 1).unwrap().text_blocks[0];
+            assert_eq!(after.text, "MMM MMX");
+            assert!(
+                (after.x - before[0].x).abs() < 0.02,
+                "{what}, rotation {rotate}"
+            );
+            assert!(
+                (after.y - before[0].y).abs() < 0.02,
+                "{what}, rotation {rotate}"
+            );
+            assert!(after.width > after.height, "{what}, rotation {rotate}");
+        }
+    }
 }

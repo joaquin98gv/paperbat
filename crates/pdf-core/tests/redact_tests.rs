@@ -451,3 +451,167 @@ fn adding_text_keeps_inherited_resources() {
     let shown = |op: &Operation| op.operator == "Tj";
     assert_eq!(content.operations.iter().filter(|op| shown(op)).count(), 2);
 }
+
+#[test]
+fn only_the_covered_letters_are_removed() {
+    let mut pdf = Pdf::new("letters");
+    let res = pdf.resources(dictionary! {});
+    // Courier-like positions would hide errors: Helvetica widths differ per letter.
+    let content = "BT /F1 10 Tf 10 150 Td (Name JUANPEREZ phone) Tj 0 -40 Td (other line) Tj ET";
+    pdf.page(&[content], dictionary! { "Resources" => res });
+    let input = pdf.save(dictionary! {}, dictionary! {});
+    let line = &inspect_page_elements(&input, 1).unwrap().text_blocks[0];
+    assert_eq!(line.text, "Name JUANPEREZ phone");
+    let out = pdf.dir.join("out.pdf");
+    let report = pdf_core::redact_text(&input, &["juanpérez".to_string()], &out).unwrap();
+    assert_eq!((report.matches, report.pages), (1, vec![1]));
+    let text = pdf_core::extract_text(&out, None).unwrap();
+    assert!(!text.contains("JUAN") && !text.contains("PEREZ"), "{text}");
+    assert!(text.contains("Name") && text.contains("phone") && text.contains("other line"));
+    // The end of the line did not move.
+    let after = &inspect_page_elements(&out, 1).unwrap().text_blocks[0];
+    assert!((after.x + after.width - line.x - line.width).abs() < 0.01);
+    // The box covers the name: "Name " is 32.8 pt wide at size 10.
+    assert_eq!(pixel(&out, 0.3, 0.24), [0, 0, 0, 255]);
+    assert_ne!(pixel(&out, 0.19, 0.22), [0, 0, 0, 255]);
+}
+
+#[test]
+fn searched_text_is_removed_everywhere() {
+    let mut pdf = Pdf::new("everywhere");
+    let inner = pdf.resources(dictionary! {});
+    let form = pdf.form(
+        "BT /F1 10 Tf 10 100 Td [(TOP) 20 (SEC) -30 (RET)] TJ ET",
+        inner,
+    );
+    let res = pdf.resources(dictionary! { "Fm" => form });
+    // Split in several operators, inside a form, rotated, and wrapped on two lines.
+    pdf.page(
+        &["/Fm Do BT /F1 10 Tf 10 150 Td (TOPS) Tj (ECRET) Tj ET \
+           BT /F1 10 Tf 0 1 -1 0 150 20 Tm (x TOPSECRET y) Tj ET"],
+        dictionary! { "Resources" => res.clone() },
+    );
+    let field = pdf.doc.add_object(dictionary! {
+        "FT" => "Tx", "T" => Object::string_literal("f"), "Subtype" => "Widget",
+        "V" => Object::string_literal(SECRET),
+        "Rect" => vec![20.into(), 20.into(), 80.into(), 40.into()],
+    });
+    pdf.page(
+        &["BT /F1 10 Tf 10 150 Td (clean) Tj ET"],
+        dictionary! {
+            "Resources" => res, "Annots" => vec![field.into()],
+        },
+    );
+    let info = pdf
+        .doc
+        .add_object(dictionary! { "Title" => Object::string_literal("a TopSecret b") });
+    pdf.doc.trailer.set("Info", info);
+    let form = dictionary! { "Fields" => vec![field.into()] };
+    let input = pdf.save(dictionary! {}, dictionary! { "AcroForm" => form });
+    let out = pdf.dir.join("out.pdf");
+    let report = pdf_core::redact_text(&input, &[SECRET.to_string()], &out).unwrap();
+    assert_eq!(
+        (report.matches, report.pages, report.other_copies),
+        (4, vec![1, 2], 1)
+    );
+    let text = pdf_core::extract_text(&out, None)
+        .unwrap()
+        .replace(['\n', ' '], "");
+    for part in ["TOP", "SEC", "RET"] {
+        assert!(!text.contains(part), "{text}");
+    }
+    assert!(text.contains('x') && text.contains('y') && text.contains("clean"));
+    assert!(!leaks(&out, SECRET) && !leaks(&out, "TopSecret"));
+}
+
+#[test]
+fn text_of_a_font_without_widths_is_removed_whole() {
+    let mut pdf = Pdf::new("nowidths");
+    let font = dictionary! {
+        "Type" => "Font", "Subtype" => "TrueType", "BaseFont" => "Unknown",
+        "Encoding" => "WinAnsiEncoding",
+    };
+    let res = dictionary! { "Font" => dictionary! { "F1" => font } };
+    pdf.page(
+        &["BT /F1 10 Tf 10 150 Td (keep TOPSECRET keep) Tj ET"],
+        dictionary! { "Resources" => res },
+    );
+    pdf.save(dictionary! {}, dictionary! {});
+    let out = pdf.redact(NormalizedRect {
+        x: 0.2,
+        y: 0.2,
+        width: 0.05,
+        height: 0.05,
+    });
+    assert!(!leaks(&out, "keep"));
+}
+
+#[test]
+fn only_the_covered_part_of_an_image_is_blackened() {
+    for jpeg in [false, true] {
+        let mut pdf = Pdf::new(&format!("scan{jpeg}"));
+        let mut img = image::RgbImage::from_pixel(100, 100, image::Rgb([200, 60, 60]));
+        for (x, y, p) in img.enumerate_pixels_mut() {
+            if x < 50 && y < 50 {
+                *p = image::Rgb([10, 200, 10]);
+            }
+        }
+        let mut dict = dictionary! {
+            "Type" => "XObject", "Subtype" => "Image", "Width" => 100, "Height" => 100,
+            "ColorSpace" => "DeviceRGB", "BitsPerComponent" => 8,
+        };
+        let data = if jpeg {
+            let mut buf = std::io::Cursor::new(Vec::new());
+            img.write_to(&mut buf, ImageFormat::Jpeg).unwrap();
+            dict.set("Filter", "DCTDecode");
+            buf.into_inner()
+        } else {
+            img.clone().into_raw()
+        };
+        let image = pdf.doc.add_object(Stream::new(dict, data));
+        let res = pdf.resources(dictionary! { "Im" => image });
+        pdf.page(
+            &["q 200 0 0 200 0 0 cm /Im Do Q"],
+            dictionary! { "Resources" => res },
+        );
+        pdf.save(dictionary! {}, dictionary! {});
+        let out = pdf.redact(NormalizedRect {
+            x: 0.0,
+            y: 0.0,
+            width: 0.5,
+            height: 0.5,
+        });
+        let close = |a: [u8; 4], b: [u8; 3]| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) < 12);
+        assert!(close(pixel(&out, 0.75, 0.25), [200, 60, 60]), "jpeg {jpeg}");
+        assert!(close(pixel(&out, 0.25, 0.75), [200, 60, 60]), "jpeg {jpeg}");
+        // No green left in the stored pixels, not even under the box.
+        let doc = Document::load(&out).unwrap();
+        let mut images = 0;
+        for object in doc.objects.values() {
+            let Object::Stream(s) = object else { continue };
+            if !matches!(
+                s.dict.get(b"Subtype").and_then(Object::as_name),
+                Ok(b"Image")
+            ) {
+                continue;
+            }
+            images += 1;
+            let pixels = if jpeg {
+                image::load_from_memory(&s.content)
+                    .unwrap()
+                    .into_rgb8()
+                    .into_raw()
+            } else {
+                s.get_plain_content().unwrap()
+            };
+            let green = pixels
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .filter(|p| p[1] > 120)
+                .count();
+            assert_eq!(green, 0);
+        }
+        assert_eq!(images, 1);
+    }
+}

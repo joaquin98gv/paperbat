@@ -1,8 +1,24 @@
 # Changelog
 
-All notable changes to Paperbat are documented in this file.
+All notable changes to Quinti are documented in this file.
 
 ## Unreleased
+
+### New
+- **Find and redact** text in the whole document, in the app, CLI (`redact`) and MCP (`pdf_redact`). Only the matching letters and image pixels are removed; the rest of the line stays.
+- **OCR** of scanned pages with the engine built into Windows: `ocr`, `pdf_ocr` and the app.
+- **Excel export** with tables as cells and numbers (`export-xlsx`, `pdf_export_xlsx`); Word export now keeps tables.
+- Merging keeps bookmarks and form fields.
+- The app, templates and sample document are in Spanish by default.
+- The project is now called **Quinti** (from *q'inti*, hummingbird in Quechua), with a new logo. The command is `quinti`. Stamps no longer carry the product name.
+- Page numbers read "Página N de M"; the text can be changed with `page_label`.
+
+### App fixes
+- An edit that finishes after you move to another tab is applied to the document it was started on.
+- "All tools" and the command palette act on the document you were looking at, not on the last one opened.
+- Editing no longer rebuilds the document view, which repeated the last tool and could crash the window.
+- The tab shows when a document has unsaved changes.
+- `cargo tauri build` finds the interface folder.
 
 ### Redaction fixes
 - **All fragments of a line are removed**: only the first operator of a merged text line was deleted; the rest stayed extractable under the box.
