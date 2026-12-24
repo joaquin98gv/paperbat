@@ -146,12 +146,31 @@ pub(crate) struct Glyph {
     pub(crate) invisible: bool,
 }
 
-/// Text and straight lines of a page.
+/// Text, straight lines and images of a page.
 #[derive(Debug, Default)]
 pub(crate) struct Layout {
     pub(crate) glyphs: Vec<Glyph>,
     /// Horizontal and vertical segments (table borders among them)
     pub(crate) rules: Vec<Rect>,
+    pub(crate) images: Vec<DrawnImage>,
+}
+
+/// An image as drawn on the page.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct DrawnImage {
+    pub(crate) bbox: Rect,
+    /// Pixels per point, if the image says its size
+    pub(crate) density: Option<f32>,
+}
+
+impl DrawnImage {
+    fn new(ctm: [f32; 6], pixels: Option<i64>) -> Self {
+        let width = (ctm[0] * ctm[0] + ctm[1] * ctm[1]).sqrt();
+        Self {
+            bbox: transformed_bbox(ctm, UNIT),
+            density: pixels.filter(|_| width > 0.0).map(|px| px as f32 / width),
+        }
+    }
 }
 
 /// What to remove from a page, in PDF user space.
@@ -388,6 +407,9 @@ impl<'a> Scrubber<'a> {
                 }
                 "BI" => {
                     let bbox = transformed_bbox(st.ctm, UNIT);
+                    if let Some(layout) = &mut self.layout {
+                        layout.images.push(DrawnImage::new(st.ctm, None));
+                    }
                     if self.touches(bbox) {
                         changed = true;
                         continue;
@@ -421,6 +443,9 @@ impl<'a> Scrubber<'a> {
                                     op.operands = vec![Object::Name(new_name)];
                                 }
                             }
+                        } else if let Some(layout) = &mut self.layout {
+                            let pixels = stream.dict.get(b"Width").and_then(Object::as_i64).ok();
+                            layout.images.push(DrawnImage::new(st.ctm, pixels));
                         } else if self.touches(transformed_bbox(st.ctm, UNIT)) {
                             changed = true;
                             self.replaced.insert(id);

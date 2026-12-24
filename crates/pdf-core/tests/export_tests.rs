@@ -178,3 +178,48 @@ fn check_scan(name: &str, skew: f32) {
         assert!(text.contains(kept), "{name}: {kept} not in {text}");
     }
 }
+
+/// A page with its own text and a picture: only what the picture says is added.
+#[cfg(windows)]
+#[test]
+fn ocr_reads_images_on_pages_with_text() {
+    use pdf_core::{ImageExportFormat, NormalizedRect, export_pages_to_images, extract_text};
+    use pdf_core::{insert_image_on_page, ocr_languages, ocr_pdf};
+
+    if !ocr_languages().unwrap().iter().any(|l| l.starts_with("es")) {
+        eprintln!("skipped: Spanish recognition is not installed");
+        return;
+    }
+    let d = dir("ocr_mixed");
+    let picture = d.join("picture.pdf");
+    pdf(
+        &picture,
+        &["BT /F1 30 Tf 60 700 Td (Proveedor Horizonte) Tj ET\n\
+           BT /F1 30 Tf 60 640 Td (Factura 7654321) Tj ET\n"
+            .to_string()],
+    );
+    let images = export_pages_to_images(&picture, &d, ImageExportFormat::Png, 130.0, None).unwrap();
+    let (plain, mixed, out) = (d.join("plain.pdf"), d.join("mixed.pdf"), d.join("out.pdf"));
+    pdf(
+        &plain,
+        &[
+            "BT /F1 14 Tf 60 740 Td (Este documento explica con detalle el formulario) Tj ET\n"
+                .to_string(),
+        ],
+    );
+    assert!(ocr_pdf(&plain, "es", &out).is_err());
+    let rect = NormalizedRect {
+        x: 0.2,
+        y: 0.3,
+        width: 0.6,
+        height: 0.6,
+    };
+    insert_image_on_page(&plain, 1, &images[0], rect, &mixed).unwrap();
+
+    assert_eq!(ocr_pdf(&mixed, "es", &out).unwrap().pages, [1]);
+    let text = extract_text(&out, None).unwrap();
+    for word in ["Horizonte", "7654321"] {
+        assert!(text.contains(word), "{word} not in {text}");
+    }
+    assert_eq!(text.matches("documento").count(), 1, "{text}");
+}

@@ -6,7 +6,7 @@ All notable changes to Quinti are documented in this file.
 
 ### New
 - **Find and redact** text in the whole document, in the app, CLI (`redact`) and MCP (`pdf_redact`). Only the matching letters and image pixels are removed; the rest of the line stays.
-- **OCR** of scanned pages with the engine built into Windows: `ocr`, `pdf_ocr` and the app.
+- **OCR** of scanned pages with the engine built into Windows: `ocr`, `pdf_ocr` and the app. On pages that also have text, only their images are read. Low resolution images are enlarged first, which finds many more words.
 - **Excel export** with tables as cells and numbers (`export-xlsx`, `pdf_export_xlsx`); Word export now keeps tables.
 - Merging keeps bookmarks and form fields.
 - The app, templates and sample document are in Spanish by default.
@@ -14,6 +14,10 @@ All notable changes to Quinti are documented in this file.
 - Page numbers read "Página N de M"; the text can be changed with `page_label`.
 
 ### App fixes
+- **Pages scroll continuously**, one below the other, instead of jumping at the edge of each page. Zoom keeps your place, and text can be selected on any visible page.
+- Going back to a tab returns to the page, position and zoom you left.
+- "Open with Quinti" works when the app is already open or waiting in the tray.
+- "Fit width" and "Fit page" use the whole window.
 - An edit that finishes after you move to another tab is applied to the document it was started on.
 - "All tools" and the command palette act on the document you were looking at, not on the last one opened.
 - Editing no longer rebuilds the document view, which repeated the last tool and could crash the window.

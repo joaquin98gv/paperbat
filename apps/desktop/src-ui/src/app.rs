@@ -10,6 +10,7 @@ use crate::tauri_api::{
 };
 use crate::types::{OpenTab, RecentFileEntry, SavedSessionTab, StatusKind, StatusMsg};
 use leptos::prelude::*;
+use std::collections::HashMap;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 
@@ -782,6 +783,7 @@ pub fn App() -> impl IntoView {
             || tabs.with(|list| list.iter().any(|t| t.id == id));
         if known { id } else { "home".to_string() }
     });
+    let reading_places = StoredValue::new(HashMap::new());
     let app_owner = StoredValue::new(Owner::current().unwrap_or_default());
 
     // The tools directory acts on the document the user was looking at
@@ -1125,6 +1127,7 @@ pub fn App() -> impl IntoView {
                                  view! {
                                      <DocumentStudio
                                          tab=tab_sig
+                                         reading_places=reading_places
                                          on_apply_edit=on_apply_edit
        on_tool_opened=on_tool_opened
                                          on_undo=undo_cb
@@ -1166,7 +1169,7 @@ pub fn App() -> impl IntoView {
                              {move || tp(&status.get().text)}
                          </span>
                          <span>
-                             "Quinti 1.1.3 · "
+                             "Quinti 1.1.5 · "
                              <kbd>"Ctrl+K"</kbd>{tv(" Command Palette · ")}
                              <kbd>"?"</kbd>{tv(" Shortcuts")}
                          </span>

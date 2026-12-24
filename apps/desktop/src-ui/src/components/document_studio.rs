@@ -1,11 +1,12 @@
 use crate::components::organize_grid_view::OrganizeGridView;
+use crate::components::page_loader::{KEEP_AROUND, PageLoader, Wanted, page_at, page_top};
 use crate::components::signature_modal::SignatureModal;
 use crate::i18n::{t, tp, tv};
 use crate::icons::*;
 use crate::tauri_api::{
     self, BookmarkItem, CompareReport, CropMargins, EditableImageBlock, EditableTextBlock,
     FormFieldInfo, HeaderFooterConfig, NormPoint, NormalizedRect, PageEditableContent,
-    PageTransform, PdfSummary, PreflightReport, RenderedPage, RgbColor, SearchHit, format_bytes,
+    PageTransform, PdfSummary, PreflightReport, RgbColor, SearchHit, format_bytes,
 };
 use crate::types::{OpenTab, OrganizeGridItem, StatusKind};
 use leptos::prelude::*;
@@ -303,9 +304,20 @@ fn copy_to_clipboard(text: &str) -> bool {
     false
 }
 
+/// Where the reader was in a document, to return there when its tab is opened again.
+#[derive(Clone, Copy)]
+pub struct ReadingPlace {
+    page_index: usize,
+    zoom: f32,
+    scroll_top: f32,
+    center_dx: f32,
+}
+
 #[component]
 pub fn DocumentStudio(
     tab: Signal<OpenTab>,
+    /// Reading place of every open document, by tab id
+    reading_places: StoredValue<HashMap<String, ReadingPlace>>,
     on_apply_edit: Callback<(String, String)>,
     on_tool_opened: Callback<()>,
     on_undo: Callback<()>,
@@ -317,6 +329,11 @@ pub fn DocumentStudio(
 ) -> impl IntoView {
     let initial_tab = tab.get_untracked();
     let initial_pages = build_page_items(&initial_tab);
+    let saved_place = reading_places.with_value(|m| m.get(&initial_tab.id).copied());
+    let initial_zoom = saved_place.map_or(1.2_f32, |p| p.zoom);
+    let initial_index = saved_place.map_or(0, |p| {
+        p.page_index.min(initial_pages.len().saturating_sub(1))
+    });
     let initial_split = format!("1-{}", initial_tab.meta.page_count.clamp(1, 2));
 
     // Layout & active mode signals
@@ -354,14 +371,15 @@ pub fn DocumentStudio(
     // Pages & render state
     let (pages, set_pages) = signal::<Vec<OrganizeGridItem>>(initial_pages);
     let (dirty_order, set_dirty_order) = signal(false);
-    let (active_index, set_active_index) = signal::<usize>(0);
-    let (zoom, set_zoom) = signal::<f32>(1.2);
-    let (visual_zoom, set_visual_zoom) = signal::<f32>(1.2);
+    let (active_index, set_active_index) = signal::<usize>(initial_index);
+    let (zoom, set_zoom) = signal::<f32>(initial_zoom);
+    let (visual_zoom, set_visual_zoom) = signal::<f32>(initial_zoom);
     let zoom_debounce_id = StoredValue::new_local(None::<i32>);
     let pinch_start_dist = StoredValue::new_local(None::<f64>);
-    let pinch_start_zoom = StoredValue::new_local(1.2_f32);
-    let (rendered, set_rendered) = signal::<Option<RenderedPage>>(None);
-    let (loading_page, set_loading_page) = signal(false);
+    let pinch_start_zoom = StoredValue::new_local(initial_zoom);
+    let loader = PageLoader::new(on_status);
+    // First and last page currently on screen
+    let (visible_range, set_visible_range) = signal::<(usize, usize)>((0, 0));
     let (thumbnails, set_thumbnails) = signal::<HashMap<u32, String>>(HashMap::new());
     let (busy, set_busy) = signal(false);
 
@@ -433,10 +451,21 @@ pub fn DocumentStudio(
     let stage_ref = NodeRef::<leptos::html::Div>::new();
     let drag_interaction = StoredValue::new(None::<DragInteraction>);
     let hand_pan_origin = StoredValue::new(None::<(i32, i32, i32, i32)>);
-    let last_wheel_flip_ms = StoredValue::new(0.0_f64);
+
+    // Continuous scrolling: where the viewer is, and at which zoom that position was measured
+    let last_scroll_top = StoredValue::new(0.0_f32);
+    let last_center_dx = StoredValue::new(0.0_f32);
+    let view_zoom = StoredValue::new(initial_zoom);
+    // Position set by the app itself; its scroll event must not pick another active page
+    let own_scroll_top = StoredValue::new(None::<i32>);
+    // Page that became active by scrolling or clicking, so the viewer must not move to it
+    let active_in_place = StoredValue::new(None::<usize>);
+    let last_active = StoredValue::new(None::<usize>);
+    let show_whole_page = StoredValue::new(false);
+    // The scroller may be reused from the previous document and still hold its position
+    let viewer_placed = StoredValue::new(false);
 
     let last_file_path = StoredValue::new(initial_tab.meta.file_path.clone());
-    let render_gen = StoredValue::new(0u64);
     let inspect_gen = StoredValue::new(0u64);
     let thumb_gen = StoredValue::new(0u64);
 
@@ -446,13 +475,6 @@ pub fn DocumentStudio(
         pages
             .with(|list| list.get(idx).map(|p| p.source_page))
             .unwrap_or(1)
-    });
-
-    let current_rotate_delta = Signal::derive(move || {
-        let idx = active_index.get();
-        pages
-            .with(|list| list.get(idx).map(|p| p.rotate_delta))
-            .unwrap_or(0)
     });
 
     // Helper: activate interactive quick mode
@@ -562,6 +584,9 @@ pub fn DocumentStudio(
             last_file_path.set_value(path);
             let new_pages = build_page_items(&current);
             let page_count = current.meta.page_count;
+            if pages.with_untracked(Vec::len) != new_pages.len() {
+                loader.clear();
+            }
             set_pages.set(new_pages);
             set_dirty_order.set(false);
             set_active_index.update(|cur| {
@@ -644,36 +669,233 @@ pub fn DocumentStudio(
         }
     });
 
-    // Render active page whenever file path, page, or zoom changes
+    // Size of every page at 100 %, in the order shown
+    let page_dims = Memo::new(move |_| {
+        let from_file: HashMap<u32, (f32, f32)> = tab.with(|t| {
+            t.meta
+                .pages
+                .iter()
+                .map(|p| (p.page_number, (p.width_pt, p.height_pt)))
+                .collect()
+        });
+        loader.sizes.with(|drawn| {
+            pages.with(|list| {
+                list.iter()
+                    .map(|p| {
+                        let (w, h) = drawn
+                            .get(&p.source_page)
+                            .or_else(|| from_file.get(&p.source_page))
+                            .copied()
+                            .unwrap_or((595.0, 842.0));
+                        if p.rotate_delta % 180 == 0 {
+                            (w, h)
+                        } else {
+                            (h, w)
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            })
+        })
+    });
+
+    // Load the pages on screen first, then their neighbours
     Effect::new(move |_| {
         let path = tab.with(|t| t.meta.file_path.clone());
-        let page_num = current_source_page.get();
-        let scale = zoom.get();
-        let my_gen = render_gen.get_value().wrapping_add(1);
-        render_gen.set_value(my_gen);
-        set_loading_page.set(true);
+        let (first, last) = visible_range.get();
+        let zoom = zoom.get();
+        let wanted = pages.with(|list| {
+            let source = |i: usize| list.get(i).map(|p| p.source_page);
+            let near = (first..=last)
+                .chain([last + 1, last + 2])
+                .chain(first.checked_sub(1));
+            let keep = first.saturating_sub(KEEP_AROUND)..=last + KEEP_AROUND;
+            Wanted {
+                path,
+                zoom,
+                pages: near.filter_map(source).collect(),
+                keep: keep.filter_map(source).collect(),
+            }
+        });
+        loader.request(wanted);
+    });
 
-        wasm_bindgen_futures::spawn_local(async move {
-            match tauri_api::render_page(&path, page_num, scale).await {
-                Ok(res) => {
-                    if render_gen.try_get_value() == Some(my_gen) {
-                        set_rendered.set(Some(res));
-                        set_loading_page.set(false);
-                    }
+    let update_visible_range = move || {
+        let Some(el) = viewer_ref.try_get_untracked().flatten() else {
+            return;
+        };
+        let top = el.scroll_top() as f32;
+        let z = visual_zoom.get_untracked();
+        let range = page_dims.with_untracked(|d| {
+            (
+                page_at(d, z, top).0,
+                page_at(d, z, top + el.client_height() as f32).0,
+            )
+        });
+        if visible_range.get_untracked() != range {
+            set_visible_range.set(range);
+        }
+    };
+
+    let scroll_viewer_to = move |top: f32| {
+        if let Some(el) = viewer_ref.try_get_untracked().flatten() {
+            el.set_scroll_top(top.round() as i32);
+            viewer_placed.set_value(true);
+            own_scroll_top.set_value(Some(el.scroll_top()));
+            last_scroll_top.set_value(el.scroll_top() as f32);
+            update_visible_range();
+        }
+    };
+
+    let scroll_to_page = move |idx: usize| {
+        // Runs on the next frame, when the document may already be closed
+        let Some(z) = visual_zoom.try_get_untracked() else {
+            return;
+        };
+        let top = match idx {
+            0 => 0.0,
+            _ => page_dims.with_untracked(|d| page_top(d, z, idx)) - 12.0,
+        };
+        scroll_viewer_to(top);
+    };
+
+    let activate_in_place = move |idx: usize| {
+        if active_index.get_untracked() != idx {
+            active_in_place.set_value(Some(idx));
+            set_active_index.set(idx);
+        }
+    };
+
+    // Bring the active page into view when it changes by any means other than scrolling
+    Effect::new(move |_| {
+        let idx = active_index.get();
+        let in_place = active_in_place.get_value() == Some(idx);
+        active_in_place.set_value(None);
+        if last_active.get_value() == Some(idx) {
+            return;
+        }
+        let first_run = last_active.get_value().is_none();
+        last_active.set_value(Some(idx));
+        if first_run && let Some(place) = saved_place {
+            request_animation_frame(move || {
+                scroll_viewer_to(place.scroll_top);
+                if let Some(el) = viewer_ref.try_get_untracked().flatten() {
+                    let middle = (el.scroll_width() - el.client_width()) as f32 / 2.0;
+                    el.set_scroll_left((middle + place.center_dx).round() as i32);
+                    last_center_dx.set_value(place.center_dx);
                 }
-                Err(err) => {
-                    if render_gen.try_get_value() == Some(my_gen) {
-                        set_loading_page.set(false);
-                        on_status.run((StatusKind::Err, format!("Render failed: {err}")));
-                    }
-                }
+            });
+        } else if !in_place {
+            request_animation_frame(move || scroll_to_page(idx));
+        }
+    });
+
+    // Zooming keeps the point at the middle of the screen where it was
+    Effect::new(move |_| {
+        visual_zoom.track();
+        page_dims.track();
+        request_animation_frame(move || {
+            let Some(el) = viewer_ref.try_get_untracked().flatten() else {
+                return;
+            };
+            let (from, to) = (view_zoom.get_value(), visual_zoom.get_untracked());
+            let whole_page = show_whole_page.get_value();
+            show_whole_page.set_value(false);
+            if whole_page {
+                view_zoom.set_value(to);
+                scroll_to_page(active_index.get_untracked());
+            } else if from != to {
+                view_zoom.set_value(to);
+                let half = el.client_height() as f32 / 2.0;
+                let old_top = last_scroll_top.get_value();
+                let dx = last_center_dx.get_value() * to / from;
+                let top = page_dims.with_untracked(|d| {
+                    let (idx, part) = page_at(d, from, old_top + half);
+                    let height = d.get(idx).map(|s| s.1 * to).unwrap_or_default();
+                    page_top(d, to, idx) + part * height - half
+                });
+                scroll_viewer_to(if old_top < 1.0 { 0.0 } else { top });
+                let left = (el.scroll_width() - el.client_width()) as f32 / 2.0 + dx;
+                el.set_scroll_left(left.round() as i32);
+                last_center_dx.set_value(dx);
+            } else {
+                update_visible_range();
             }
         });
     });
 
-    // Always inspect page text & image objects on load so text is immediately mouse-selectable
-    // in Select mode AND ready for instant click-to-edit in Edit PDF Content mode.
-    Effect::new(move |_| {
+    let place_id = initial_tab.id.clone();
+    on_cleanup(move || {
+        if viewer_placed.try_get_value() != Some(true) {
+            return;
+        }
+        let place = ReadingPlace {
+            page_index: active_index.get_untracked(),
+            zoom: view_zoom.get_value(),
+            scroll_top: last_scroll_top.get_value(),
+            center_dx: last_center_dx.get_value(),
+        };
+        reading_places.update_value(|m| {
+            m.insert(place_id, place);
+        });
+    });
+
+    let resize_handle = window_event_listener(leptos::ev::resize, move |_| update_visible_range());
+    on_cleanup(move || resize_handle.remove());
+
+    let on_viewer_scroll = move |_: leptos::ev::Event| {
+        let Some(el) = viewer_ref.try_get_untracked().flatten() else {
+            return;
+        };
+        let z = visual_zoom.get_untracked();
+        // Mid-zoom the browser may clamp the position; the zoom effect restores it
+        if view_zoom.get_value() != z || !viewer_placed.get_value() {
+            return;
+        }
+        let (top, view_h) = (el.scroll_top(), el.client_height());
+        last_scroll_top.set_value(top as f32);
+        last_center_dx.set_value(
+            el.scroll_left() as f32 - (el.scroll_width() - el.client_width()) as f32 / 2.0,
+        );
+        update_visible_range();
+        if own_scroll_top
+            .get_value()
+            .is_some_and(|own| (own - top).abs() <= 1)
+        {
+            return;
+        }
+        own_scroll_top.set_value(None);
+
+        let count = pages.with_untracked(Vec::len);
+        let active = active_index.get_untracked();
+        let (start, end) = (top as f32, (top + view_h) as f32);
+        let mode = quick_mode.get_untracked();
+        if !matches!(mode, QuickMode::Select | QuickMode::Hand) {
+            // Whatever is being placed stays on its page while that page is reasonably in view
+            if mode == QuickMode::Draw && !ink_strokes.with_untracked(Vec::is_empty) {
+                return;
+            }
+            let shown = page_dims.with_untracked(|d| {
+                let page_start = page_top(d, z, active);
+                let page_end = page_start + d.get(active).map(|s| s.1 * z).unwrap_or_default();
+                page_end.min(end) - page_start.max(start)
+            });
+            if shown > view_h as f32 * 0.2 {
+                return;
+            }
+        }
+        let idx = if top <= 1 {
+            0
+        } else if top + view_h >= el.scroll_height() - 1 {
+            count.saturating_sub(1)
+        } else {
+            page_dims.with_untracked(|d| page_at(d, z, (start + end) / 2.0).0)
+        };
+        activate_in_place(idx);
+    };
+
+    // Find the editable text & images of the active page for Edit PDF Content mode
+    // (the selectable text of every visible page comes from the page loader).
+    Effect::new(move |prev_page: Option<u32>| {
         let mode = quick_mode.get();
         let path = tab.with(|t| t.meta.file_path.clone());
         let page_num = current_source_page.get();
@@ -681,6 +903,12 @@ pub fn DocumentStudio(
         inspect_gen.set_value(my_gen);
         set_selected_text_block.set(None);
         set_selected_image_block.set(None);
+        if prev_page != Some(page_num) {
+            set_editable_content.set(None);
+        }
+        if mode != QuickMode::EditContent {
+            return page_num;
+        }
 
         wasm_bindgen_futures::spawn_local(async move {
             match tauri_api::inspect_page_elements(&path, page_num).await {
@@ -719,6 +947,7 @@ pub fn DocumentStudio(
                 }
             }
         });
+        page_num
     });
 
     // Lazy-load thumbnails when Thumbnail drawer or Organize Grid opens
@@ -925,7 +1154,7 @@ pub fn DocumentStudio(
                 let fit_w = viewer_ref
                     .get_untracked()
                     .map(|el| {
-                        let vw = (el.client_width() as f32 - 56.0).max(240.0);
+                        let vw = (el.client_width() as f32 - 132.0).max(240.0);
                         let pnum = current_source_page.get_untracked();
                         let pw = tab.with_untracked(|t| {
                             t.meta
@@ -935,7 +1164,7 @@ pub fn DocumentStudio(
                                 .map(|p| p.width_pt)
                                 .unwrap_or(595.0)
                         });
-                        (vw / (pw * 1.333_333)).clamp(0.4, 3.0)
+                        (vw / pw).clamp(0.4, 3.0)
                     })
                     .unwrap_or(1.35);
                 set_zoom.set(fit_w);
@@ -947,7 +1176,7 @@ pub fn DocumentStudio(
                 let fit_p = viewer_ref
                     .get_untracked()
                     .map(|el| {
-                        let vw = (el.client_width() as f32 - 56.0).max(240.0);
+                        let vw = (el.client_width() as f32 - 132.0).max(240.0);
                         let vh = (el.client_height() as f32 - 48.0).max(240.0);
                         let pnum = current_source_page.get_untracked();
                         let (pw, ph) = tab.with_untracked(|t| {
@@ -958,11 +1187,12 @@ pub fn DocumentStudio(
                                 .map(|p| (p.width_pt, p.height_pt))
                                 .unwrap_or((595.0, 842.0))
                         });
-                        let sx = vw / (pw * 1.333_333);
-                        let sy = vh / (ph * 1.333_333);
+                        let sx = vw / pw;
+                        let sy = vh / ph;
                         sx.min(sy).clamp(0.4, 3.0)
                     })
                     .unwrap_or(1.15);
+                show_whole_page.set_value(true);
                 set_zoom.set(fit_p);
                 return;
             }
@@ -994,34 +1224,34 @@ pub fn DocumentStudio(
                 let cur = active_index.get_untracked();
                 if cur + 1 < page_len {
                     set_active_index.set(cur + 1);
-                    if let Some(el) = viewer_ref.get_untracked() {
-                        el.set_scroll_top(0);
-                    }
                 }
             };
             let go_prev_page = || {
                 let cur = active_index.get_untracked();
                 if cur > 0 {
                     set_active_index.set(cur - 1);
-                    if let Some(el) = viewer_ref.get_untracked() {
-                        el.set_scroll_top(0);
-                    }
+                }
+            };
+            // Presentation mode goes slide by slide; reading scrolls through the pages
+            let presenting = presentation_mode.get_untracked();
+            let scroll_by = |part: f32, fixed: i32| {
+                if let Some(el) = viewer_ref.get_untracked() {
+                    let step = (el.client_height() as f32 * part) as i32 + fixed;
+                    el.set_scroll_top(el.scroll_top() + step);
                 }
             };
 
             match key.as_str() {
                 "Home" => {
                     e.prevent_default();
-                    set_active_index.set(0);
-                    if let Some(el) = viewer_ref.get_untracked() {
-                        el.set_scroll_top(0);
-                    }
+                    activate_in_place(0);
+                    scroll_viewer_to(0.0);
                 }
                 "End" => {
                     e.prevent_default();
-                    set_active_index.set(page_len.saturating_sub(1));
+                    activate_in_place(page_len.saturating_sub(1));
                     if let Some(el) = viewer_ref.get_untracked() {
-                        el.set_scroll_top(0);
+                        scroll_viewer_to(el.scroll_height() as f32);
                     }
                 }
                 "PageDown" | "ArrowRight" | "n" | "N" | "j" | "J" => {
@@ -1034,52 +1264,27 @@ pub fn DocumentStudio(
                 }
                 "ArrowDown" | "Enter" => {
                     e.prevent_default();
-                    if let Some(el) = viewer_ref.get_untracked() {
-                        let remaining = el.scroll_height() - (el.scroll_top() + el.client_height());
-                        if remaining > 6 {
-                            el.set_scroll_top(el.scroll_top() + 90);
-                        } else {
-                            go_next_page();
-                        }
-                    } else {
+                    if presenting {
                         go_next_page();
+                    } else {
+                        scroll_by(0.0, 90);
                     }
                 }
                 "ArrowUp" => {
                     e.prevent_default();
-                    if let Some(el) = viewer_ref.get_untracked() {
-                        if el.scroll_top() > 6 {
-                            el.set_scroll_top((el.scroll_top() - 90).max(0));
-                        } else {
-                            go_prev_page();
-                        }
-                    } else {
+                    if presenting {
                         go_prev_page();
+                    } else {
+                        scroll_by(0.0, -90);
                     }
                 }
                 " " => {
                     e.prevent_default();
-                    if e.shift_key() {
-                        if let Some(el) = viewer_ref.get_untracked() {
-                            if el.scroll_top() > 6 {
-                                let step = (el.client_height() as f32 * 0.8) as i32;
-                                el.set_scroll_top((el.scroll_top() - step).max(0));
-                            } else {
-                                go_prev_page();
-                            }
-                        } else {
-                            go_prev_page();
-                        }
-                    } else if let Some(el) = viewer_ref.get_untracked() {
-                        let remaining = el.scroll_height() - (el.scroll_top() + el.client_height());
-                        if remaining > 6 {
-                            let step = (el.client_height() as f32 * 0.8) as i32;
-                            el.set_scroll_top(el.scroll_top() + step);
-                        } else {
-                            go_next_page();
-                        }
-                    } else {
-                        go_next_page();
+                    match (presenting, e.shift_key()) {
+                        (true, false) => go_next_page(),
+                        (true, true) => go_prev_page(),
+                        (false, false) => scroll_by(0.8, 0),
+                        (false, true) => scroll_by(-0.8, 0),
                     }
                 }
                 "v" | "V" => set_quick_mode.set(QuickMode::Select),
@@ -1120,7 +1325,6 @@ pub fn DocumentStudio(
     };
 
     // Windows Precision Touchpad / macOS Trackpad pinch-to-zoom + exact ±10% Ctrl+MouseWheel
-    // AND smooth slide-deck wheel navigation when scrolling past the edge of a page (PowerPoint PDFs).
     if let Some(win) = web_sys::window() {
         let wheel_cb = wasm_bindgen::closure::Closure::<dyn FnMut(web_sys::WheelEvent)>::new(
             move |e: web_sys::WheelEvent| {
@@ -1145,31 +1349,6 @@ pub fn DocumentStudio(
                         cur * factor
                     };
                     schedule_pinch_zoom(next);
-                    return;
-                }
-                // Non-Ctrl scroll: if viewer is over a PowerPoint/single-screen slide or at top/bottom edge,
-                // advance/rewind pages smoothly with a 240ms cooldown.
-                if dy.abs() < 12.0 || organize_grid_open.get_untracked() {
-                    return;
-                }
-                if let Some(el) = viewer_ref.get_untracked() {
-                    let at_top = el.scroll_top() <= 2;
-                    let at_bottom = el.scroll_top() + el.client_height() >= el.scroll_height() - 2;
-                    let now = js_sys::Date::now();
-                    if now - last_wheel_flip_ms.get_value() < 240.0 {
-                        return;
-                    }
-                    let page_len = pages.with_untracked(Vec::len);
-                    let cur = active_index.get_untracked();
-                    if dy > 0.0 && at_bottom && cur + 1 < page_len {
-                        last_wheel_flip_ms.set_value(now);
-                        set_active_index.set(cur + 1);
-                        el.set_scroll_top(0);
-                    } else if dy < 0.0 && at_top && cur > 0 {
-                        last_wheel_flip_ms.set_value(now);
-                        set_active_index.set(cur - 1);
-                        el.set_scroll_top(0);
-                    }
                 }
             },
         );
@@ -1200,9 +1379,10 @@ pub fn DocumentStudio(
     }
 
     // Coordinate conversion helper for page stage
-    let get_norm_point = move |client_x: i32, client_y: i32| -> Option<NormPoint> {
-        let stage = stage_ref.get_untracked()?;
-        let rect = stage.get_bounding_client_rect();
+    let get_norm_point = move |ev: &leptos::ev::PointerEvent| -> Option<NormPoint> {
+        let (client_x, client_y) = (ev.client_x(), ev.client_y());
+        let page = ev.current_target()?.dyn_into::<web_sys::Element>().ok()?;
+        let rect = page.get_bounding_client_rect();
         if rect.width() <= 0.0 || rect.height() <= 0.0 {
             return None;
         }
@@ -1266,8 +1446,20 @@ pub fn DocumentStudio(
         drag_interaction.set_value(None);
     };
 
-    let on_stage_pointer_down = move |ev: leptos::ev::PointerEvent| {
-        let Some(pt) = get_norm_point(ev.client_x(), ev.client_y()) else {
+    let on_stage_pointer_down = move |ev: leptos::ev::PointerEvent, idx: usize| {
+        if idx != active_index.get_untracked() {
+            if quick_mode.get_untracked() == QuickMode::Draw
+                && !ink_strokes.with_untracked(Vec::is_empty)
+            {
+                on_status.run((
+                    StatusKind::Idle,
+                    "Apply or discard your drawing before drawing on another page.".to_string(),
+                ));
+                return;
+            }
+            activate_in_place(idx);
+        }
+        let Some(pt) = get_norm_point(&ev) else {
             return;
         };
         match quick_mode.get_untracked() {
@@ -1305,7 +1497,7 @@ pub fn DocumentStudio(
         if quick_mode.get_untracked() != QuickMode::Draw || !drawing_ink.get_value() {
             return;
         }
-        let Some(pt) = get_norm_point(ev.client_x(), ev.client_y()) else {
+        let Some(pt) = get_norm_point(&ev) else {
             return;
         };
         set_ink_strokes.update(|strokes| {
@@ -3190,6 +3382,7 @@ pub fn DocumentStudio(
                     <div
                         node_ref=viewer_ref
                         class="viewer-scroll"
+                        on:scroll=on_viewer_scroll
                         on:pointerdown=move |ev: web_sys::PointerEvent| {
                             if quick_mode.get_untracked() == QuickMode::Hand
                                 && let Some(el) = viewer_ref.get_untracked()
@@ -3245,70 +3438,86 @@ pub fn DocumentStudio(
                             }
                         }
                     >
-                        {move || {
-                            if loading_page.get() && rendered.with(Option::is_none) {
-                                view! {
-                                    <div style="color:var(--text-muted);margin-top:100px">
-                                        {tv("Rendering page…")}
-                                    </div>
-                                }.into_any()
-                            } else if let Some(page_img) = rendered.get() {
-                                let img_src = page_img.data_url.clone();
-                                let img_alt = tp(&format!("Page {}", page_img.page_number));
-                                view! {
+                        <div class="pages-flow">
+                            <ForEnumerate
+                                each=move || pages.get()
+                                key=|p| p.id.clone()
+                                children=move |index, item| {
+                                    let source_page = item.source_page;
+                                    let is_active = Memo::new(move |_| active_index.get() == index.get());
+                                    let is_near = Memo::new(move |_| {
+                                        let (first, last) = visible_range.get();
+                                        let i = index.get();
+                                        i + KEEP_AROUND >= first && i <= last + KEEP_AROUND
+                                    });
+                                    let rotate_delta = Memo::new(move |_| {
+                                        pages.with(|l| l.get(index.get()).map(|p| p.rotate_delta).unwrap_or(0))
+                                    });
+                                    let size = Memo::new(move |_| {
+                                        page_dims.with(|d| d.get(index.get()).copied().unwrap_or((595.0, 842.0)))
+                                    });
+                                    let image_stamp = Memo::new(move |_| {
+                                        is_near.get().then(|| loader.images.with(|m| m.get(&source_page).map(|l| l.stamp))).flatten()
+                                    });
+                                    let text_stamp = Memo::new(move |_| {
+                                        is_near.get().then(|| loader.texts.with(|m| m.get(&source_page).map(|l| l.stamp))).flatten()
+                                    });
+                                    view! {
                                     <div
-                                        node_ref=stage_ref
-                                        class="page-stage"
-                                        on:pointerdown=on_stage_pointer_down
+                                        class=move || if is_active.get() { "page-stage active" } else { "page-stage" }
+                                        on:pointerdown=move |ev| on_stage_pointer_down(ev, index.get_untracked())
                                         on:pointermove=on_stage_pointer_move
                                         on:pointerup=on_stage_pointer_up
                                         style=move || {
-                                            let m = quick_mode.get();
-                                            let cursor = match m {
+                                            let cursor = match quick_mode.get() {
                                                 QuickMode::Hand => "grab",
                                                 QuickMode::Text | QuickMode::Comment | QuickMode::Draw => "crosshair",
                                                 _ => "default",
                                             };
-                                            let crisp = zoom.get().max(0.1);
-                                            let vis = visual_zoom.get();
-                                            let ratio = vis / crisp;
-                                            if (ratio - 1.0).abs() > 0.002 {
-                                                format!(
-                                                    "cursor:{cursor};transform:scale({ratio:.4});transform-origin:top center;will-change:transform;"
-                                                )
-                                            } else {
-                                                format!("cursor:{cursor};")
-                                            }
+                                            let (w, h) = size.get();
+                                            let z = visual_zoom.get();
+                                            format!("cursor:{cursor};width:{:.2}px;height:{:.2}px;", w * z, h * z)
                                         }
                                     >
-                                        <img
-                                            class="page-img"
-                                            src=img_src
-                                            alt=img_alt
-                                            draggable="false"
-                                            style=move || {
-                                                let rot = current_rotate_delta.get();
-                                                let inv = invert_page_dark.get();
-                                                let mut s = String::new();
-                                                if rot != 0 {
-                                                    s.push_str(&format!("transform:rotate({rot}deg);"));
+                                        {move || image_stamp.get().is_none().then(|| view! {
+                                            <div class="page-loading">{tv("Rendering page…")}</div>
+                                        })}
+                                        <Show when=move || image_stamp.get().is_some()>
+                                            <img
+                                                class="page-img"
+                                                src=move || {
+                                                    image_stamp.track();
+                                                    loader.images.with_untracked(|m| m.get(&source_page).map(|l| l.value.data_url.clone())).unwrap_or_default()
                                                 }
-                                                if inv {
-                                                    s.push_str("filter:invert(0.92) hue-rotate(180deg);");
+                                                alt=tp(&format!("Page {source_page}"))
+                                                draggable="false"
+                                                style=move || {
+                                                    let rot = rotate_delta.get();
+                                                    let mut s = String::new();
+                                                    if rot != 0 {
+                                                        // A quarter turn swaps the sides of the page box
+                                                        let (w, h) = size.get();
+                                                        let (iw, ih) = if rot % 180 == 0 { (100.0, 100.0) } else { (h / w * 100.0, w / h * 100.0) };
+                                                        s.push_str(&format!("position:absolute;left:50%;top:50%;width:{iw:.3}%;height:{ih:.3}%;transform:translate(-50%,-50%) rotate({rot}deg);"));
+                                                    }
+                                                    if invert_page_dark.get() {
+                                                        s.push_str("filter:invert(0.92) hue-rotate(180deg);");
+                                                    }
+                                                    s
                                                 }
-                                                s
-                                            }
-                                        />
+                                            />
+                                        </Show>
 
                                         // Transparent 1:1 Aligned Selectable Text Layer (click-drag, double-click, Ctrl+C / Ctrl+A)
-                                        <Show when=move || quick_mode.get() == QuickMode::Select && current_rotate_delta.get() == 0 && editable_content.with(Option::is_some)>
+                                        <Show when=move || quick_mode.get() == QuickMode::Select && rotate_delta.get() == 0 && text_stamp.get().is_some()>
                                             {move || {
-                                                let Some(content) = editable_content.get() else {
+                                                text_stamp.track();
+                                                let Some(content) = loader.texts.with_untracked(|m| m.get(&source_page).map(|l| l.value.clone())) else {
                                                     return ().into_any();
                                                 };
                                                 let page_w_pt = content.page_width_pt.max(1.0);
                                                 let page_h_pt = content.page_height_pt.max(1.0);
-                                                let spans = content.text_blocks.into_iter().map(|tb| {
+                                                let spans = content.text_blocks.iter().map(|tb| {
                                                     let fs_cqh = ((tb.font_size / page_h_pt) * 100.0).clamp(0.4, 25.0);
                                                     let target_w_pt = tb.width * page_w_pt;
                                                     let natural_w_pt = measure_text_width_at_100px(
@@ -3336,7 +3545,7 @@ pub fn DocumentStudio(
                                                         scale_x,
                                                     );
                                                     view! {
-                                                        <div class="pdf-text-span" style=style_str>{tb.text}</div>
+                                                        <div class="pdf-text-span" style=style_str>{tb.text.clone()}</div>
                                                     }
                                                 }).collect_view();
                                                 view! {
@@ -3345,6 +3554,9 @@ pub fn DocumentStudio(
                                             }}
                                         </Show>
 
+                                        // What is being placed or edited lives on the active page only
+                                        <Show when=move || is_active.get() && !matches!(quick_mode.get(), QuickMode::Select | QuickMode::Hand)>
+                                        <div node_ref=stage_ref class="page-tools">
                                         // Clickable Bounding Boxes + Floating Inline Text Popover in Edit PDF Content mode
                                         <Show when=move || quick_mode.get() == QuickMode::EditContent && editable_content.with(Option::is_some)>
                                             {move || {
@@ -3565,7 +3777,7 @@ pub fn DocumentStudio(
                                                 style=move || {
                                                     let p = text_pos.get();
                                                     let col = edit_block_color.get().css;
-                                                    let sz = text_size.get() * zoom.get();
+                                                    let sz = text_size.get() * visual_zoom.get();
                                                     format!(
                                                         "position:absolute;left:{}%;top:{}%;color:{};font-size:{:.1}px;font-weight:500;border:1px dashed var(--blue);padding:2px 5px;background:rgba(255,255,255,0.78);pointer-events:none;line-height:1.2",
                                                         p.x * 100.0,
@@ -3654,12 +3866,13 @@ pub fn DocumentStudio(
                                                 />
                                             </div>
                                         </Show>
+                                        </div>
+                                        </Show>
                                     </div>
-                                }.into_any()
-                            } else {
-                                ().into_any()
-                            }
-                        }}
+                                    }
+                                }
+                            />
+                        </div>
                     </div>
 
                     // Bottom Floating Quick Pill
@@ -3760,14 +3973,14 @@ pub fn DocumentStudio(
                         <div class="drawer-header">
                             <span>
                                 {move || match right_tab.get() {
-                                    Some(RightDrawerTab::Thumbnails) => format!("Pages ({})", pages.with(Vec::len)),
+                                    Some(RightDrawerTab::Thumbnails) => tp(&format!("Pages ({})", pages.with(Vec::len))),
                                     Some(RightDrawerTab::Bookmarks) => t("Bookmarks").to_string(),
                                     Some(RightDrawerTab::Forms) => t("PDF Form Fields").to_string(),
                                     Some(RightDrawerTab::Preflight) => t("Preflight Audit").to_string(),
                                     Some(RightDrawerTab::Metadata) => t("Document Info").to_string(),
                                     Some(RightDrawerTab::Summary) => t("Summary").to_string(),
                                     Some(RightDrawerTab::Text) => t("Extracted Text").to_string(),
-                                    Some(RightDrawerTab::Search) => format!("Search ({})", search_hits.with(Vec::len)),
+                                    Some(RightDrawerTab::Search) => tp(&format!("Search ({})", search_hits.with(Vec::len))),
                                     None => String::new(),
                                 }}
                             </span>

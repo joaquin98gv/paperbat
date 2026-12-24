@@ -554,6 +554,10 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("to return to Select.", "para volver a Seleccionar."),
     ("Done", "Listo"),
     ("Rendering page…", "Preparando la página…"),
+    (
+        "Apply or discard your drawing before drawing on another page.",
+        "Aplica o descarta el dibujo antes de dibujar en otra página.",
+    ),
     ("Edit PDF Text In-Place", "Editar texto"),
     ("Font size (pt)", "Tamaño (pt)"),
     ("Toggle Bold", "Negrita"),
@@ -884,12 +888,12 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("stamp", "sello"),
     ("redact", "tachado"),
     (
-        "Every page already has text; there is nothing to recognize",
-        "todas las páginas ya tienen texto, no hay nada que reconocer",
+        "Every page already has text and there are no images to recognize",
+        "todas las páginas ya tienen texto y no hay imágenes que reconocer",
     ),
     (
-        "No text was recognized in the scanned pages",
-        "no se encontró texto en las páginas escaneadas",
+        "No new text was recognized in the images",
+        "no se encontró texto nuevo en las imágenes",
     ),
     (
         "Text recognition is only available on Windows",

@@ -949,7 +949,7 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             show_main_window(app);
             for pdf in extract_pdf_args(&argv) {
-                let _ = app.emit("open-pdf-file", pdf);
+                let _ = app.emit("open-file", pdf);
             }
         }))
         .plugin(tauri_plugin_dialog::init())

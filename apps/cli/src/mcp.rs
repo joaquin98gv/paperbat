@@ -562,7 +562,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "pdf_ocr",
-            "description": "Add searchable text to scanned pages. Offline, using the recognizer built into Windows.",
+            "description": "Add searchable text to scanned pages and to images inside pages with text. Offline, using the recognizer built into Windows.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

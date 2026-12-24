@@ -183,7 +183,7 @@ enum Commands {
         #[arg(short, long)]
         output: PathBuf,
     },
-    /// Add searchable text to scanned pages (offline, uses the recognizer built into Windows)
+    /// Add searchable text to scanned pages and images (offline, uses the recognizer built into Windows)
     Ocr {
         input: PathBuf,
         /// Language of the document
