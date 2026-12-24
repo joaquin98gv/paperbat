@@ -1,5 +1,7 @@
 pub mod all_tools_view;
+pub mod comments_panel;
 pub mod document_studio;
+pub mod edit_ctx;
 pub mod home_view;
 pub mod organize_grid_view;
 pub mod page_loader;

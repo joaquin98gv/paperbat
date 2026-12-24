@@ -1,5 +1,6 @@
-use crate::edit_in_place::standard_width;
-use crate::page::{begin_overlay, displayed_size, winansi};
+use crate::annots::draw_annotation;
+use crate::edit_in_place::{mat_point, standard_width};
+use crate::page::{begin_overlay, displayed_size, displayed_to_user, winansi};
 use crate::{NormalizedRect, PdfError, Result};
 use lopdf::{Document, Object, ObjectId, content::Operation, dictionary};
 use serde::{Deserialize, Serialize};
@@ -160,31 +161,40 @@ pub fn add_highlight_rect(
         });
     };
 
-    let gs_name = ensure_alpha_extgstate(&mut doc, page_id, 0.35)?;
     let (page_w, page_h) = displayed_size(&doc, page_id);
-    let w_pt = rect.width.clamp(0.01, 1.0) * page_w;
-    let h_pt = rect.height.clamp(0.01, 1.0) * page_h;
-    let x_pt = rect.x.clamp(0.0, 1.0) * page_w;
-    let y_pt = (page_h - (rect.y.clamp(0.0, 1.0) * page_h) - h_pt).max(0.0);
+    let w = rect.width.clamp(0.01, 1.0) * page_w;
+    let h = rect.height.clamp(0.01, 1.0) * page_h;
+    let x = rect.x.clamp(0.0, 1.0) * page_w;
+    let y = (page_h - (rect.y.clamp(0.0, 1.0) * page_h) - h).max(0.0);
     let c = color.clamp();
 
-    let mut content = begin_overlay(&doc, page_id)?;
-    content.operations.push(Operation::new(
-        "gs",
-        vec![Object::Name(gs_name.into_bytes())],
-    ));
-    content.operations.push(Operation::new(
-        "rg",
-        vec![c.r.into(), c.g.into(), c.b.into()],
-    ));
-    content.operations.push(Operation::new(
-        "re",
-        vec![x_pt.into(), y_pt.into(), w_pt.into(), h_pt.into()],
-    ));
-    content.operations.push(Operation::new("f", vec![]));
-    content.operations.push(Operation::new("Q", vec![]));
-
-    doc.change_page_content(page_id, content.encode()?)?;
+    let to_user = displayed_to_user(&doc, page_id);
+    let quad: Vec<Object> = [(x, y + h), (x + w, y + h), (x, y), (x + w, y)]
+        .iter()
+        .flat_map(|p| <[f32; 2]>::from(mat_point(to_user, p.0, p.1)))
+        .map(Object::from)
+        .collect();
+    let marker = dictionary! {
+        "Subtype" => "Highlight",
+        "QuadPoints" => quad,
+        "C" => vec![c.r.into(), c.g.into(), c.b.into()],
+    };
+    // Multiplied like a real marker, so that the text stays black
+    let resources = dictionary! {
+        "ExtGState" => dictionary! {
+            "G" => dictionary! { "Type" => "ExtGState", "BM" => "Multiply", "ca" => 0.6 },
+        },
+    };
+    let (r, g, b) = (c.r, c.g, c.b);
+    let content = format!("/G gs {r} {g} {b} rg {x} {y} {w} {h} re f");
+    draw_annotation(
+        &mut doc,
+        page_id,
+        marker,
+        [x, y, x + w, y + h],
+        resources,
+        content,
+    )?;
     crate::save_doc_atomic(&mut doc, output)?;
     Ok(())
 }

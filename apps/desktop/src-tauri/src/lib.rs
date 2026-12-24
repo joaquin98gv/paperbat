@@ -2,19 +2,20 @@
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use pdf_core::{
-    BookmarkItem, CompressOptions, CompressPreset, CompressionReport, CropMargins, FormFieldInfo,
-    HeaderFooterConfig, ImageExportFormat, NormPoint, NormalizedRect, OcrReport,
-    PageEditableContent, PageTransform, PdfMetadata, PdfSummary, PreflightReport, RedactReport,
-    RgbColor, SearchHit, TemplateKind, XlsxReport, add_freehand_ink, add_header_footer_bates,
-    add_highlight_rect, add_redact_rect, add_stamp, add_sticky_note, add_text_annotation,
-    add_watermark, burst_pdf, compare_pdfs, compress_pdf, create_sample_pdf, create_template_pdf,
-    crop_pages, delete_pdf_image, docx_to_pdf, edit_text_block_in_place, export_pages_to_images,
-    export_to_docx, export_to_html, export_to_markdown, export_to_xlsx, extract_text,
-    fill_form_fields, find_and_replace_text, images_to_pdf, insert_blank_page,
-    insert_image_on_page, inspect_page_elements, inspect_pdf, list_bookmarks, list_form_fields,
-    merge_pdfs, ocr_pdf, parse_page_ranges, preflight_audit, protect_pdf, redact_text,
-    render_page_png, reorder_and_transform, replace_pdf_image, sanitize_metadata, search_text,
-    split_pdf, stamp_signature_png, summarize_pdf, unlock_pdf, update_metadata,
+    BookmarkItem, CommentInfo, CompressOptions, CompressPreset, CompressionReport, CropMargins,
+    FormFieldInfo, HeaderFooterConfig, ImageExportFormat, NormPoint, NormalizedRect, OcrReport,
+    PageEditableContent, PageLink, PageTransform, PdfMetadata, PdfSummary, PreflightReport,
+    RedactReport, RgbColor, SearchHit, TemplateKind, XlsxReport, add_freehand_ink,
+    add_header_footer_bates, add_highlight_rect, add_redact_rect, add_stamp, add_sticky_note,
+    add_text_annotation, add_watermark, burst_pdf, compare_pdfs, compress_pdf, create_sample_pdf,
+    create_template_pdf, crop_pages, delete_comment, delete_pdf_image, docx_to_pdf, edit_comment,
+    edit_text_block_in_place, export_pages_to_images, export_to_docx, export_to_html,
+    export_to_markdown, export_to_xlsx, extract_text, fill_form_fields, find_and_replace_text,
+    images_to_pdf, insert_blank_page, insert_image_on_page, inspect_page_elements, inspect_pdf,
+    list_bookmarks, list_comments, list_form_fields, list_links, merge_pdfs, ocr_pdf,
+    parse_page_ranges, preflight_audit, protect_pdf, redact_text, render_page_png,
+    reorder_and_transform, replace_pdf_image, reply_comment, safe_uri, sanitize_metadata,
+    search_text, split_pdf, stamp_signature_png, summarize_pdf, unlock_pdf, update_metadata,
 };
 use serde::Serialize;
 use std::collections::HashMap;
@@ -215,6 +216,72 @@ async fn cmd_render_page(path: String, page: u32, scale: f32) -> Result<Rendered
     .await
     .map_err(|e| e.to_string())?
     .map_err(|e| e.to_string())
+}
+
+/// The whole file, for the print view.
+#[tauri::command]
+async fn cmd_read_pdf(path: String) -> Result<tauri::ipc::Response, String> {
+    let bytes = tauri::async_runtime::spawn_blocking(move || std::fs::read(path))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    if !bytes.starts_with(b"%PDF") {
+        return Err("Not a PDF file".to_string());
+    }
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// Open a link of a document in the browser or mail program.
+#[tauri::command]
+fn cmd_open_link(uri: String) -> Result<(), String> {
+    let uri = safe_uri(&uri).ok_or("This link cannot be opened")?;
+    tauri_plugin_opener::open_url(uri, None::<&str>).map_err(|e| e.to_string())
+}
+
+/// Run something slow without blocking the window.
+async fn off_thread<T: Send + 'static>(
+    work: impl FnOnce() -> pdf_core::Result<T> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn cmd_list_links(path: PathBuf) -> Result<HashMap<u32, Vec<PageLink>>, String> {
+    off_thread(move || list_links(&path)).await
+}
+
+#[tauri::command]
+async fn cmd_list_comments(path: PathBuf) -> Result<Vec<CommentInfo>, String> {
+    off_thread(move || list_comments(&path)).await
+}
+
+#[tauri::command]
+async fn cmd_reply_comment(
+    input: PathBuf,
+    id: String,
+    author: String,
+    text: String,
+    output: PathBuf,
+) -> Result<(), String> {
+    off_thread(move || reply_comment(&input, &id, &author, &text, &output)).await
+}
+
+#[tauri::command]
+async fn cmd_edit_comment(
+    input: PathBuf,
+    id: String,
+    text: String,
+    output: PathBuf,
+) -> Result<(), String> {
+    off_thread(move || edit_comment(&input, &id, &text, &output)).await
+}
+
+#[tauri::command]
+async fn cmd_delete_comment(input: PathBuf, id: String, output: PathBuf) -> Result<(), String> {
+    off_thread(move || delete_comment(&input, &id, &output)).await
 }
 
 #[tauri::command]
@@ -1084,6 +1151,13 @@ pub fn run() {
             cmd_delete_pdf_image,
             cmd_docx_to_pdf,
             cmd_create_sample_pdf,
+            cmd_read_pdf,
+            cmd_open_link,
+            cmd_list_links,
+            cmd_list_comments,
+            cmd_reply_comment,
+            cmd_edit_comment,
+            cmd_delete_comment,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Quinti desktop application");

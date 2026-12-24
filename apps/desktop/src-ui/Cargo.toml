@@ -39,6 +39,13 @@ web-sys = { version = "0.3", features = [
     "CssStyleDeclaration",
     "DomStringMap",
     "Navigator",
+    "Blob",
+    "BlobPropertyBag",
+    "HtmlIFrameElement",
+    "Selection",
+    "Url",
+    "ScrollIntoViewOptions",
+    "ScrollLogicalPosition",
 ] }
 
 [profile.release]

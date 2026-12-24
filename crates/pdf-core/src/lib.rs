@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod annotate;
+pub mod annots;
 pub mod compress;
 pub mod convert;
 mod document;
@@ -91,6 +92,10 @@ pub(crate) fn write_atomic(
 }
 
 pub use annotate::{RgbColor, add_highlight_rect, add_stamp, add_text_annotation, add_watermark};
+pub use annots::{
+    CommentInfo, CommentReply, PageLink, add_sticky_note, delete_comment, edit_comment,
+    list_comments, list_links, reply_comment, safe_uri,
+};
 pub use compress::{CompressOptions, CompressPreset, CompressionReport, compress_pdf};
 pub use convert::{create_sample_pdf, docx_to_pdf, images_to_pdf};
 pub use edit_in_place::{
@@ -113,8 +118,8 @@ pub use organize::{
 };
 pub use pro_tools::{
     CompareReport, CropMargins, HeaderFooterConfig, NormPoint, PdfSummary, TemplateKind,
-    add_freehand_ink, add_header_footer_bates, add_sticky_note, compare_pdfs, create_template_pdf,
-    crop_pages, sanitize_metadata, summarize_pdf, update_metadata,
+    add_freehand_ink, add_header_footer_bates, compare_pdfs, create_template_pdf, crop_pages,
+    sanitize_metadata, summarize_pdf, update_metadata,
 };
 pub use protect::protect_pdf;
 pub use redact::{RedactReport, add_redact_rect, redact_text};

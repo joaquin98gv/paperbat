@@ -187,7 +187,7 @@ fn walk_name_tree(
     }
 }
 
-fn resolve_dest_page(
+pub(crate) fn resolve_dest_page(
     doc: &Document,
     dest_obj: &Object,
     page_lookup: &HashMap<ObjectId, u32>,

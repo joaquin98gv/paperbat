@@ -1000,6 +1000,131 @@ pub async fn delete_pdf_image(
 // Browser localStorage Helpers (Recent files, Themes, Spaces, Crash Recovery)
 // ---------------------------------------------------------------------------
 
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct PageLink {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub uri: Option<String>,
+    pub page: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct CommentReply {
+    pub id: String,
+    pub author: String,
+    pub text: String,
+    pub date: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct CommentInfo {
+    pub id: String,
+    pub page_number: u32,
+    pub kind: String,
+    pub author: String,
+    pub text: String,
+    pub date: Option<String>,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub replies: Vec<CommentReply>,
+}
+
+pub async fn list_links(path: &str) -> Result<HashMap<u32, Vec<PageLink>>, String> {
+    // Page numbers arrive as text because they are the keys of a JavaScript object
+    let pages: HashMap<String, Vec<PageLink>> =
+        tauri_invoke("cmd_list_links", &serde_json::json!({ "path": path })).await?;
+    Ok(pages
+        .into_iter()
+        .filter_map(|(page, links)| Some((page.parse().ok()?, links)))
+        .collect())
+}
+
+pub async fn open_link(uri: &str) -> Result<(), String> {
+    tauri_invoke_unit("cmd_open_link", &serde_json::json!({ "uri": uri })).await
+}
+
+pub async fn list_comments(path: &str) -> Result<Vec<CommentInfo>, String> {
+    tauri_invoke("cmd_list_comments", &serde_json::json!({ "path": path })).await
+}
+
+pub async fn reply_comment(
+    input: &str,
+    id: &str,
+    author: &str,
+    text: &str,
+    output: &str,
+) -> Result<(), String> {
+    tauri_invoke_unit(
+        "cmd_reply_comment",
+        &serde_json::json!({
+            "input": input, "id": id, "author": author, "text": text, "output": output
+        }),
+    )
+    .await
+}
+
+pub async fn edit_comment(input: &str, id: &str, text: &str, output: &str) -> Result<(), String> {
+    tauri_invoke_unit(
+        "cmd_edit_comment",
+        &serde_json::json!({ "input": input, "id": id, "text": text, "output": output }),
+    )
+    .await
+}
+
+pub async fn delete_comment(input: &str, id: &str, output: &str) -> Result<(), String> {
+    tauri_invoke_unit(
+        "cmd_delete_comment",
+        &serde_json::json!({ "input": input, "id": id, "output": output }),
+    )
+    .await
+}
+
+/// Open the print dialog with the pages of a PDF, not with the window of the app. The file is
+/// loaded in a hidden frame, where the web view prints it with its own PDF engine: text stays
+/// sharp and each page keeps its size.
+pub async fn print_pdf(path: &str) -> Result<(), String> {
+    fn show(bytes: &JsValue) -> Result<(), JsValue> {
+        const FRAME_ID: &str = "print-frame";
+        let window = web_sys::window().ok_or("window")?;
+        let document = window.document().ok_or("document")?;
+        // The previous one is kept until now: its dialog may have been open for long
+        if let Some(old) = document.get_element_by_id(FRAME_ID) {
+            if let Some(url) = old.get_attribute("src") {
+                let _ = web_sys::Url::revoke_object_url(&url);
+            }
+            old.remove();
+        }
+        let options = web_sys::BlobPropertyBag::new();
+        options.set_type("application/pdf");
+        let parts = js_sys::Array::of1(bytes);
+        let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &options)?;
+        let frame: web_sys::HtmlIFrameElement = document.create_element("iframe")?.dyn_into()?;
+        frame.set_id(FRAME_ID);
+        frame.set_attribute("aria-hidden", "true")?;
+        frame.set_attribute("tabindex", "-1")?;
+        let loaded = frame.clone();
+        let on_load = Closure::once_into_js(move || {
+            if let Some(inside) = loaded.content_window() {
+                let _ = inside.focus();
+                let _ = inside.print();
+            }
+        });
+        frame.set_onload(Some(on_load.unchecked_ref()));
+        frame.set_src(&web_sys::Url::create_object_url_with_blob(&blob)?);
+        document.body().ok_or("body")?.append_child(&frame)?;
+        Ok(())
+    }
+    let args = serde_wasm_bindgen::to_value(&serde_json::json!({ "path": path }));
+    let args = args.map_err(|e| e.to_string())?;
+    let text = |e: JsValue| e.as_string().unwrap_or_else(|| format!("{e:?}"));
+    let bytes = invoke("cmd_read_pdf", args).await.map_err(text)?;
+    show(&bytes).map_err(text)
+}
+
 pub fn storage_get(key: &str) -> Option<String> {
     web_sys::window()?
         .local_storage()

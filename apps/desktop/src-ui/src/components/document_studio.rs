@@ -1,12 +1,15 @@
+use crate::components::comments_panel::{self, CommentsPanel, kind_label};
+use crate::components::edit_ctx::EditCtx;
 use crate::components::organize_grid_view::OrganizeGridView;
 use crate::components::page_loader::{KEEP_AROUND, PageLoader, Wanted, page_at, page_top};
 use crate::components::signature_modal::SignatureModal;
 use crate::i18n::{t, tp, tv};
 use crate::icons::*;
 use crate::tauri_api::{
-    self, BookmarkItem, CompareReport, CropMargins, EditableImageBlock, EditableTextBlock,
-    FormFieldInfo, HeaderFooterConfig, NormPoint, NormalizedRect, PageEditableContent,
-    PageTransform, PdfSummary, PreflightReport, RgbColor, SearchHit, format_bytes,
+    self, BookmarkItem, CommentInfo, CompareReport, CropMargins, EditableImageBlock,
+    EditableTextBlock, FormFieldInfo, HeaderFooterConfig, NormPoint, NormalizedRect,
+    PageEditableContent, PageLink, PageTransform, PdfSummary, PreflightReport, RgbColor, SearchHit,
+    format_bytes,
 };
 use crate::types::{OpenTab, OrganizeGridItem, StatusKind};
 use leptos::prelude::*;
@@ -115,6 +118,7 @@ impl QuickMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RightDrawerTab {
     Thumbnails,
+    Comments,
     Bookmarks,
     Forms,
     Preflight,
@@ -244,6 +248,12 @@ fn strip_pdf_ext(name: &str) -> String {
     } else {
         name.to_string()
     }
+}
+
+/// Place of something on its page, from fractions of the page.
+fn area_style(x: f32, y: f32, width: f32, height: f32) -> String {
+    let [x, y, w, h] = [x, y, width, height].map(|v| v * 100.0);
+    format!("left:{x:.3}%;top:{y:.3}%;width:{w:.3}%;height:{h:.3}%")
 }
 
 fn css_font_family(family: &str) -> &'static str {
@@ -431,6 +441,17 @@ pub fn DocumentStudio(
     let (form_fields, set_form_fields) = signal::<Option<Vec<FormFieldInfo>>>(None);
     let (form_draft, set_form_draft) = signal::<HashMap<String, String>>(HashMap::new());
     let (preflight, set_preflight) = signal::<Option<PreflightReport>>(None);
+
+    let (links, set_links) = signal::<HashMap<u32, Vec<PageLink>>>(HashMap::new());
+    let (comments, set_comments) = signal::<Option<Vec<CommentInfo>>>(None);
+    let selected_comment = RwSignal::new(None::<String>);
+    let ctx = EditCtx {
+        tab,
+        busy,
+        set_busy,
+        on_apply_edit,
+        on_status,
+    };
 
     // In-place Edit Mode state
     let (editable_content, set_editable_content) = signal::<Option<PageEditableContent>>(None);
@@ -1030,6 +1051,75 @@ pub fn DocumentStudio(
         }
     });
 
+    // Links and comments belong to the pages, so they are read with every version of the file
+    let file_path = Memo::new(move |_| tab.with(|t| t.meta.file_path.clone()));
+    Effect::new(move |_| {
+        let path = file_path.get();
+        wasm_bindgen_futures::spawn_local(async move {
+            let is_current =
+                |path: &String| file_path.try_with_untracked(|p| p == path).unwrap_or(false);
+            let found = tauri_api::list_links(&path).await.unwrap_or_default();
+            if !is_current(&path) {
+                return;
+            }
+            set_links.set(found);
+            let found = tauri_api::list_comments(&path).await;
+            if !is_current(&path) {
+                return;
+            }
+            match found {
+                Ok(list) => set_comments.set(Some(list)),
+                Err(err) => {
+                    set_comments.set(Some(Vec::new()));
+                    on_status.run((StatusKind::Err, err));
+                }
+            }
+        });
+    });
+
+    let go_to_source_page = move |page: u32| {
+        if let Some(idx) = pages.with_untracked(|l| l.iter().position(|p| p.source_page == page)) {
+            set_active_index.set(idx);
+        }
+    };
+
+    let page_transforms = move || -> Vec<PageTransform> {
+        pages.with_untracked(|list| {
+            list.iter()
+                .map(|p| PageTransform {
+                    source_page: p.source_page,
+                    rotate_delta: p.rotate_delta,
+                })
+                .collect()
+        })
+    };
+
+    let print_document = move || {
+        let path = ctx.path();
+        // Pages turned or moved but not applied yet are printed as they are seen
+        let changed = dirty_order.get_untracked().then(page_transforms);
+        on_status.run((StatusKind::Idle, "Preparing to print…".to_string()));
+        wasm_bindgen_futures::spawn_local(async move {
+            let ready = match changed {
+                None => Ok(path),
+                Some(transforms) => match tauri_api::create_temp_output("print").await {
+                    Ok(out) => tauri_api::save_organized(&path, &transforms, &out)
+                        .await
+                        .map(|_| out),
+                    Err(err) => Err(err),
+                },
+            };
+            let printed = match ready {
+                Ok(path) => tauri_api::print_pdf(&path).await,
+                Err(err) => Err(err),
+            };
+            match printed {
+                Ok(()) => on_status.run((StatusKind::Idle, "Ready".to_string())),
+                Err(err) => on_status.run((StatusKind::Err, err)),
+            }
+        });
+    };
+
     // Keyboard shortcuts scoped to DocumentStudio (cleaned up cleanly on unmount)
     let key_handle =
         window_event_listener(leptos::ev::keydown, move |e: web_sys::KeyboardEvent| {
@@ -1098,9 +1188,7 @@ pub fn DocumentStudio(
             }
             if ctrl && key.eq_ignore_ascii_case("p") {
                 e.prevent_default();
-                if let Some(w) = web_sys::window() {
-                    let _ = w.print();
-                }
+                print_document();
                 return;
             }
             if ctrl && key.eq_ignore_ascii_case("d") {
@@ -1720,14 +1808,7 @@ pub fn DocumentStudio(
 
     let handle_save_organized_live = move || {
         let path = tab.with_untracked(|t| t.meta.file_path.clone());
-        let transforms: Vec<PageTransform> = pages.with_untracked(|list| {
-            list.iter()
-                .map(|p| PageTransform {
-                    source_page: p.source_page,
-                    rotate_delta: p.rotate_delta,
-                })
-                .collect()
-        });
+        let transforms = page_transforms();
         let total = transforms.len();
         set_busy.set(true);
         wasm_bindgen_futures::spawn_local(async move {
@@ -2098,7 +2179,7 @@ pub fn DocumentStudio(
                             tauri_api::add_sticky_note(
                                 &path,
                                 page,
-                                t("Quinti User"),
+                                &comments_panel::author(),
                                 &comment,
                                 npos.x,
                                 npos.y,
@@ -2473,11 +2554,7 @@ pub fn DocumentStudio(
                         type="button"
                         class="rail-btn"
                         title=tv("Print (Ctrl+P)")
-                        on:click=move |_| {
-                            if let Some(w) = web_sys::window() {
-                                let _ = w.print();
-                            }
-                        }
+                        on:click=move |_| print_document()
                     >
                         {svg_icon(IC_PRINT, 15, "currentColor")}
                     </button>
@@ -3467,6 +3544,28 @@ pub fn DocumentStudio(
                                         class=move || if is_active.get() { "page-stage active" } else { "page-stage" }
                                         on:pointerdown=move |ev| on_stage_pointer_down(ev, index.get_untracked())
                                         on:pointermove=on_stage_pointer_move
+                                        on:click=move |ev| {
+                                            // Marks lie under the text layer so that their text can be selected
+                                            let selecting = window().get_selection().ok().flatten().is_some_and(|s| !s.is_collapsed());
+                                            if quick_mode.get_untracked() != QuickMode::Select || selecting || rotate_delta.get_untracked() != 0 {
+                                                return;
+                                            }
+                                            let Some(area) = ev.current_target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()).map(|el| el.get_bounding_client_rect()) else {
+                                                return;
+                                            };
+                                            let x = ((ev.client_x() as f64 - area.left()) / area.width().max(1.0)) as f32;
+                                            let y = ((ev.client_y() as f64 - area.top()) / area.height().max(1.0)) as f32;
+                                            let hit = comments.with_untracked(|list| {
+                                                list.iter().flatten()
+                                                    .filter(|c| c.page_number == source_page && (c.x..=c.x + c.width).contains(&x) && (c.y..=c.y + c.height).contains(&y))
+                                                    .min_by(|a, b| (a.width * a.height).total_cmp(&(b.width * b.height)))
+                                                    .map(|c| c.id.clone())
+                                            });
+                                            if hit.is_some() {
+                                                selected_comment.set(hit);
+                                                set_right_tab.set(Some(RightDrawerTab::Comments));
+                                            }
+                                        }
                                         on:pointerup=on_stage_pointer_up
                                         style=move || {
                                             let cursor = match quick_mode.get() {
@@ -3552,6 +3651,65 @@ pub fn DocumentStudio(
                                                     <div class="pdf-text-layer">{spans}</div>
                                                 }.into_any()
                                             }}
+                                        </Show>
+
+                                        // Links and comments of the document
+                                        <Show when=move || matches!(quick_mode.get(), QuickMode::Select | QuickMode::Hand) && rotate_delta.get() == 0 && is_near.get()>
+                                            {move || links.with(|m| m.get(&source_page).cloned()).unwrap_or_default().into_iter().map(|link| {
+                                                let target = match (&link.uri, link.page) {
+                                                    (Some(uri), _) => uri.clone(),
+                                                    (None, Some(page)) => tp(&format!("Go to page {page}")),
+                                                    _ => String::new(),
+                                                };
+                                                let label = target.clone();
+                                                view! {
+                                                    <button
+                                                        type="button"
+                                                        class="page-link"
+                                                        style=area_style(link.x, link.y, link.width, link.height)
+                                                        title=target
+                                                        aria-label=label
+                                                        on:pointerdown=move |ev| ev.stop_propagation()
+                                                        on:click=move |_| match link.uri.clone() {
+                                                            Some(uri) => wasm_bindgen_futures::spawn_local(async move {
+                                                                match tauri_api::open_link(&uri).await {
+                                                                    Ok(()) => on_status.run((StatusKind::Ok, format!("Opening {uri}"))),
+                                                                    Err(err) => on_status.run((StatusKind::Err, err)),
+                                                                }
+                                                            }),
+                                                            None => if let Some(page) = link.page {
+                                                                go_to_source_page(page);
+                                                            },
+                                                        }
+                                                    />
+                                                }
+                                            }).collect_view()}
+                                            {move || comments.with(|list| {
+                                                list.iter().flatten().filter(|c| c.page_number == source_page && c.width > 0.0).cloned().collect::<Vec<_>>()
+                                            }).into_iter().map(|c| {
+                                                let id = StoredValue::new(c.id.clone());
+                                                let kind = t(kind_label(&c.kind));
+                                                let title = match (c.author.is_empty(), c.text.is_empty()) {
+                                                    (_, true) => kind.to_string(),
+                                                    (true, false) => c.text.clone(),
+                                                    (false, false) => format!("{}: {}", c.author, c.text),
+                                                };
+                                                // Drawings may cover the text below, which must stay selectable
+                                                let class = if c.kind == "Text" { "page-comment" } else { "page-comment mark" };
+                                                view! {
+                                                    <button
+                                                        type="button"
+                                                        class=move || if selected_comment.with(|s| s.as_deref() == Some(&*id.get_value())) { format!("{class} selected") } else { class.to_string() }
+                                                        style=area_style(c.x, c.y, c.width, c.height)
+                                                        title=title
+                                                        on:pointerdown=move |ev| ev.stop_propagation()
+                                                        on:click=move |_| {
+                                                            selected_comment.set(Some(id.get_value()));
+                                                            set_right_tab.set(Some(RightDrawerTab::Comments));
+                                                        }
+                                                    />
+                                                }
+                                            }).collect_view()}
                                         </Show>
 
                                         // What is being placed or edited lives on the active page only
@@ -3974,6 +4132,7 @@ pub fn DocumentStudio(
                             <span>
                                 {move || match right_tab.get() {
                                     Some(RightDrawerTab::Thumbnails) => tp(&format!("Pages ({})", pages.with(Vec::len))),
+                                    Some(RightDrawerTab::Comments) => tp(&format!("Comments ({})", comments.with(|c| c.as_ref().map_or(0, Vec::len)))),
                                     Some(RightDrawerTab::Bookmarks) => t("Bookmarks").to_string(),
                                     Some(RightDrawerTab::Forms) => t("PDF Form Fields").to_string(),
                                     Some(RightDrawerTab::Preflight) => t("Preflight Audit").to_string(),
@@ -4070,6 +4229,15 @@ pub fn DocumentStudio(
                                         }).collect_view()
                                     }}
                                 </div>
+                            }.into_any(),
+
+                            Some(RightDrawerTab::Comments) => view! {
+                                <CommentsPanel
+                                    comments=comments
+                                    selected=selected_comment
+                                    ctx=ctx
+                                    on_go_to=Callback::new(go_to_source_page)
+                                />
                             }.into_any(),
 
                             Some(RightDrawerTab::Bookmarks) => view! {
@@ -4396,6 +4564,14 @@ pub fn DocumentStudio(
                             on:click=move |_| set_right_tab.update(|t| *t = if *t == Some(RightDrawerTab::Thumbnails) { None } else { Some(RightDrawerTab::Thumbnails) })
                         >
                             {svg_icon(IC_LAYERS, 16, "currentColor")}
+                        </button>
+                        <button
+                            type="button"
+                            class=move || if right_tab.get() == Some(RightDrawerTab::Comments) { "rail-btn active" } else { "rail-btn" }
+                            title=tv("Comments")
+                            on:click=move |_| set_right_tab.update(|t| *t = if *t == Some(RightDrawerTab::Comments) { None } else { Some(RightDrawerTab::Comments) })
+                        >
+                            {svg_icon(IC_COMMENT, 16, "currentColor")}
                         </button>
                         <button
                             type="button"
