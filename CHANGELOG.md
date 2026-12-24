@@ -2,11 +2,52 @@
 
 All notable changes to Quinti are documented in this file.
 
-## Unreleased
+## 1.2.1
+
+### New in 1.2.1
+- **Print window of its own**: printer, copies, paper, pages, size, direction, one, two or four pages per side, color and both sides, with a preview that is laid out by the same code that prints. Pages come out at their real size, and smaller only when they do not fit on the paper. The options of the printer itself (tray, quality) are one click away.
+- The command palette can be used with the arrows and Enter.
+
+### Fixed in 1.2.1
+- Printing a second time could print the window of Quinti instead of the document.
+- "Insert image", "Compare", "Clean hidden metadata" and "Extract all text" did nothing when opened from "All tools".
+- Templates lost their accents. They also ask where to be saved: before, a new invoice replaced the last one.
+- Only the languages that are complete are offered: Spanish and English. About thirty messages were still in English.
+- The command palette and other fields take the cursor each time they are opened, not just the first time.
+- With many tabs, the one that is opened comes into view.
+- The message of a tool no longer stays when another one is opened.
+- F5 and the browser menu could reload the window and lose the work.
+- In narrow windows the tabs keep their room and no button is cut.
+- A page number that does not exist is no longer left written in the page box.
+- The page no longer opens under the floating bar of tools when it almost fits.
+
+## 1.2.0
+
+### New in 1.2.0
+- **Digital signatures** with a certificate, from a `.pfx`/`.p12` file or installed in Windows (PAdES, without time stamp), and a check of the signatures of others: whether the content changed and whether Windows trusts the issuer.
+- **Comments panel**: read, answer, edit and delete the comments of a document.
+- **Links** can be clicked, both to web addresses and to other pages.
+- **Printing** goes through the system dialog and prints the document, not the window.
+- **Create forms**: text, checkboxes, options and drop-down lists, and remove fields.
+- **Whole paragraphs** can be edited, and their text flows into new lines.
+- **Two pages** side by side, with or without a cover.
+- **Excel and PowerPoint files** open as PDF; PDF **exports to PowerPoint** with editable text.
+- **PDF/A-2b** conversion for long-term archiving, checked with veraPDF.
+- **Accessibility**: structure, title, language and picture descriptions for screen readers.
+- **OCR** reads small letters several times and keeps the reading that repeats the most.
+- **Installer** with the look of Quinti. Opening the installer of a newer version closes the app, updates it and opens it again without questions.
+- The app can look for a new version, only when asked to.
+- CLI: `comments`, `links`, `signatures`, `certificates`, `sign-digital`, `archive`, `check-accessibility`, `make-accessible`, `export-pptx`, `from-office`. MCP: eight more tools.
+
+### Fixed in 1.2.0
+- Quitting with unsaved changes no longer loses them: they are offered the next time, and saved where the original was.
+- Closing a tab with unsaved changes asks first.
+- "Save" on a converted Word file asks where to save it, instead of saving it in a temporary folder.
+- Signs such as `…`, `Œ`, `Š` or `‰` were written as `?`.
 
 ### New
 - **Find and redact** text in the whole document, in the app, CLI (`redact`) and MCP (`pdf_redact`). Only the matching letters and image pixels are removed; the rest of the line stays.
-- **OCR** of scanned pages with the engine built into Windows: `ocr`, `pdf_ocr` and the app.
+- **OCR** of scanned pages with the engine built into Windows: `ocr`, `pdf_ocr` and the app. On pages that also have text, only their images are read. Low resolution images are enlarged first, which finds many more words.
 - **Excel export** with tables as cells and numbers (`export-xlsx`, `pdf_export_xlsx`); Word export now keeps tables.
 - Merging keeps bookmarks and form fields.
 - The app, templates and sample document are in Spanish by default.
@@ -14,6 +55,10 @@ All notable changes to Quinti are documented in this file.
 - Page numbers read "Página N de M"; the text can be changed with `page_label`.
 
 ### App fixes
+- **Pages scroll continuously**, one below the other, instead of jumping at the edge of each page. Zoom keeps your place, and text can be selected on any visible page.
+- Going back to a tab returns to the page, position and zoom you left.
+- "Open with Quinti" works when the app is already open or waiting in the tray.
+- "Fit width" and "Fit page" use the whole window.
 - An edit that finishes after you move to another tab is applied to the document it was started on.
 - "All tools" and the command palette act on the document you were looking at, not on the last one opened.
 - Editing no longer rebuilds the document view, which repeated the last tool and could crash the window.

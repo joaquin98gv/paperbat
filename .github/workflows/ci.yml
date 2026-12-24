@@ -23,10 +23,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Format check
         run: cargo fmt --all -- --check
-      - name: Clippy (pdf-core + cli)
-        run: cargo clippy --locked -p pdf-core -p quinti-cli --all-targets -- -D warnings
-      - name: Test (pdf-core + cli)
-        run: cargo test --locked -p pdf-core -p quinti-cli
+      - name: Clippy (pdf-core + printing + cli)
+        run: cargo clippy --locked -p pdf-core -p quinti-printing -p quinti-cli --all-targets -- -D warnings
+      - name: Test (pdf-core + printing + cli)
+        run: cargo test --locked -p pdf-core -p quinti-printing -p quinti-cli
 
   rust-wasm-ui:
     runs-on: ubuntu-latest

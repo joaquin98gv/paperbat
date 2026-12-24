@@ -15,14 +15,34 @@ base64.workspace = true
 rayon.workspace = true
 flate2.workspace = true
 getrandom = "0.4"
+# Digital signatures
+cms = "0.3.0-rc.2"
+der = { version = "0.8", features = ["alloc", "derive", "oid"] }
+p12-keystore = "0.4"
+p256 = { version = "0.14", features = ["ecdsa", "pkcs8"] }
+p384 = { version = "0.14", features = ["ecdsa", "pkcs8"] }
+pkcs8 = "0.11"
+rsa = { version = "0.10", features = ["pkcs1v15"] }
+sha1 = "0.11"
+sha2 = { version = "0.11", features = ["oid"] }
+x509-cert = "0.3"
+# Excel and PowerPoint files
+roxmltree = "0.21"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
+windows-collections = "0.3"
 windows = { version = "0.62.2", features = [
     "Foundation",
     "Foundation_Collections",
     "Globalization",
     "Graphics_Imaging",
     "Media_Ocr",
+    "Security_Cryptography",
+    "Security_Cryptography_Certificates",
+    "Security_Cryptography_Core",
     "Storage_Streams",
 ] }
+
+[dev-dependencies]
+x509-cert = { version = "0.3", features = ["builder"] }

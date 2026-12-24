@@ -1,4 +1,5 @@
 use crate::page::{displayed_size, overlay_on, user_to_displayed};
+use crate::paragraphs::{Line, Paragraph};
 use crate::{PdfError, Result, RgbColor};
 use image::{ColorType, codecs::jpeg::JpegEncoder};
 use lopdf::{
@@ -55,6 +56,9 @@ pub struct PageEditableContent {
     pub page_width_pt: f32,
     pub page_height_pt: f32,
     pub text_blocks: Vec<EditableTextBlock>,
+    /// The same text by paragraphs, for [`edit_paragraph`]
+    #[serde(default)]
+    pub paragraph_blocks: Vec<EditableTextBlock>,
     pub image_blocks: Vec<EditableImageBlock>,
 }
 
@@ -1002,16 +1006,16 @@ struct RawTextRun {
 }
 
 #[derive(Debug, Clone)]
-struct MergedLineBlock {
-    op_indices: Vec<usize>,
-    text: String,
+pub(crate) struct MergedLineBlock {
+    pub(crate) op_indices: Vec<usize>,
+    pub(crate) text: String,
     has_trailing_space: bool,
     x0: f32,
     x1: f32,
     y_baseline: f32,
     ascent: f32,
     descent: f32,
-    eff_size: f32,
+    pub(crate) eff_size: f32,
     font_name: String,
     font_family: String,
     is_bold: bool,
@@ -1034,7 +1038,7 @@ impl MergedLineBlock {
     }
 }
 
-fn inspect_page_internal(
+pub(crate) fn inspect_page_internal(
     doc: &Document,
     page_id: ObjectId,
     page_1based: u32,
@@ -1495,11 +1499,236 @@ fn inspect_page_internal(
             page_number: page_1based,
             page_width_pt: page_w,
             page_height_pt: page_h,
+            paragraph_blocks: paragraph_blocks(&merged_lines, &text_blocks),
             text_blocks,
             image_blocks,
         },
         merged_lines,
     ))
+}
+
+/// Paragraphs made of merged lines; the index of each line is its place in the list.
+pub(crate) fn merged_paragraphs(lines: &[MergedLineBlock]) -> Vec<Paragraph> {
+    let mut list: Vec<Line> = lines
+        .iter()
+        .enumerate()
+        .map(|(index, l)| Line {
+            text: l.text.trim().to_string(),
+            bbox: [
+                l.x0,
+                l.y_baseline - l.descent,
+                l.x1,
+                l.y_baseline + l.ascent,
+            ],
+            origin: l.start(),
+            size: l.eff_size,
+            angle: l.angle_deg,
+            bold: l.is_bold,
+            index,
+        })
+        .collect();
+    list.sort_by(|a, b| b.origin.1.total_cmp(&a.origin.1));
+    crate::paragraphs::group(list)
+}
+
+fn paragraph_blocks(
+    lines: &[MergedLineBlock],
+    blocks: &[EditableTextBlock],
+) -> Vec<EditableTextBlock> {
+    merged_paragraphs(lines)
+        .into_iter()
+        .map(|p| {
+            let parts: Vec<&EditableTextBlock> = p.lines.iter().map(|l| &blocks[l.index]).collect();
+            let mut out = parts[0].clone();
+            let edge = |f: &dyn Fn(&EditableTextBlock) -> f32| {
+                parts
+                    .iter()
+                    .map(|b| f(b))
+                    .fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v), b.max(v)))
+            };
+            (out.x, out.y) = (edge(&|b| b.x).0, edge(&|b| b.y).0);
+            out.width = edge(&|b| b.x + b.width).1 - out.x;
+            out.height = edge(&|b| b.y + b.height).1 - out.y;
+            out.op_indices = parts.iter().flat_map(|b| b.op_indices.clone()).collect();
+            out.text = p.text();
+            out
+        })
+        .collect()
+}
+
+/// Width of a text in one of the fonts used for replacements, in points.
+fn replacement_width(text: &str, family: &str, bold: bool, size: f32) -> f32 {
+    let font = match (family, bold) {
+        ("mono", _) => "Courier",
+        (_, false) => "Helvetica",
+        (_, true) => "Helvetica-Bold",
+    };
+    text.chars()
+        .map(|c| {
+            standard_width(font, c)
+                .filter(|_| family != "serif")
+                .unwrap_or_else(|| fallback_char_width_em(fold_case_aware(c), family, bold))
+        })
+        .sum::<f32>()
+        * size
+        / 1000.0
+}
+
+/// Without accents, but keeping the case, which changes the width.
+fn fold_case_aware(c: char) -> char {
+    let plain = fold_char(c);
+    if c.is_uppercase() {
+        plain.to_ascii_uppercase()
+    } else {
+        plain
+    }
+}
+
+/// Look of a rewritten paragraph; what is not given stays as it was.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ParagraphLook {
+    pub font_size: Option<f32>,
+    pub color: Option<RgbColor>,
+    pub bold: Option<bool>,
+}
+
+/// Rewrite the paragraph that contains an operation: the text flows again inside its width, and
+/// line breaks in it start new lines. An empty text removes the paragraph.
+pub fn edit_paragraph(
+    input: &Path,
+    page_1based: u32,
+    op_index: usize,
+    text: &str,
+    look: &ParagraphLook,
+    output: &Path,
+) -> Result<()> {
+    let mut doc = Document::load(input)?;
+    let pages = doc.get_pages();
+    let page_id = *pages.get(&page_1based).ok_or(PdfError::PageOutOfRange {
+        page: page_1based,
+        total: pages.len() as u32,
+    })?;
+    let (_, lines) = inspect_page_internal(&doc, page_id, page_1based)?;
+    let paragraph = merged_paragraphs(&lines)
+        .into_iter()
+        .find(|p| {
+            p.lines
+                .iter()
+                .any(|l| lines[l.index].op_indices.contains(&op_index))
+        })
+        .ok_or_else(|| PdfError::InvalidInput("The paragraph is no longer there".into()))?;
+    let all_ops: Vec<usize> = paragraph
+        .lines
+        .iter()
+        .flat_map(|l| lines[l.index].op_indices.clone())
+        .collect();
+    let mut content = doc.get_and_decode_page_content(page_id)?;
+    blank_text_operations(&mut content.operations, &all_ops)?;
+    let mut content = overlay_on(&doc, page_id, content.operations);
+
+    if !text.trim().is_empty() {
+        let first = &lines[paragraph.lines[0].index];
+        let bold = look.bold.unwrap_or(first.is_bold);
+        let size = look.font_size.unwrap_or(first.eff_size).clamp(3.0, 200.0);
+        let color = look.color.map_or(first.color, RgbColor::clamp);
+        let font = ensure_edit_standard_font(
+            &mut doc,
+            page_id,
+            &first.font_family,
+            bold,
+            first.is_italic,
+        )?;
+        let (page_w, _) = displayed_size(&doc, page_id);
+        let [x0, _, x1, _] = paragraph.bbox;
+        let start = first.start();
+        let level = first.angle_deg.abs() < 2.0;
+        let width = if !level {
+            f32::MAX
+        } else if paragraph.lines.len() > 1 {
+            // The last letter may be a little wider in the new font
+            x1 - x0 + size * 0.1
+        } else {
+            // A single line can grow up to a margin like the one at its left
+            (page_w - x0 - x0.clamp(12.0, 60.0)).max(x1 - x0)
+        };
+        let hanging = paragraph
+            .lines
+            .get(1)
+            .map_or(0.0, |l| l.bbox[0] - x0)
+            .max(0.0);
+        let indent = if paragraph.is_centred() {
+            0.0
+        } else {
+            (start.0 - x0).max(0.0)
+        };
+        let measure = |t: &str| replacement_width(t, &first.font_family, bold, size);
+
+        // Lines with their left margin, and whether the paragraph goes on after them
+        let mut rows: Vec<(String, f32, bool)> = Vec::new();
+        for (at, part) in text.split('\n').enumerate() {
+            let margin = |row: usize| match (at, row) {
+                _ if !level || paragraph.is_centred() => 0.0,
+                (0, 0) => indent,
+                _ => hanging,
+            };
+            let mut row = 0;
+            let mut line = String::new();
+            for word in part.split_whitespace() {
+                let candidate = if line.is_empty() {
+                    word.to_string()
+                } else {
+                    format!("{line} {word}")
+                };
+                if !line.is_empty() && measure(&candidate) > width - margin(row) {
+                    rows.push((std::mem::replace(&mut line, word.into()), margin(row), true));
+                    row += 1;
+                } else {
+                    line = candidate;
+                }
+            }
+            rows.push((line, margin(row), false));
+        }
+
+        let leading = size * paragraph.leading();
+        let (sin, cos) = first.angle_deg.to_radians().sin_cos();
+        let ops = &mut content.operations;
+        ops.push(Operation::new("q", vec![]));
+        ops.push(Operation::new("BT", vec![]));
+        ops.push(Operation::new(
+            "rg",
+            vec![color.r.into(), color.g.into(), color.b.into()],
+        ));
+        ops.push(Operation::new(
+            "Tf",
+            vec![Object::Name(font.into_bytes()), size.into()],
+        ));
+        for (i, (line, margin, goes_on)) in rows.iter().enumerate() {
+            let down = leading * i as f32;
+            let left = if level { x0 } else { start.0 };
+            let mut x = left + margin;
+            let mut spacing = 0.0;
+            let slack = x1 - x0 - margin - measure(line);
+            if paragraph.is_centred() {
+                x = (x0 + x1 - measure(line)) / 2.0;
+            } else if *goes_on && paragraph.is_justified() && slack > 0.0 {
+                let gaps = line.matches(' ').count();
+                spacing = slack / gaps.max(1) as f32;
+            }
+            let (px, py) = (x + sin * down, start.1 - cos * down);
+            ops.push(Operation::new("Tw", vec![spacing.into()]));
+            ops.push(Operation::new(
+                "Tm",
+                [cos, sin, -sin, cos, px, py].map(Object::from).to_vec(),
+            ));
+            ops.push(Operation::new("Tj", vec![crate::page::winansi(line)]));
+        }
+        ops.push(Operation::new("ET", vec![]));
+        ops.push(Operation::new("Q", vec![]));
+    }
+    content.operations.push(Operation::new("Q", vec![]));
+    doc.change_page_content(page_id, content.encode()?)?;
+    crate::save_doc_atomic(&mut doc, output)
 }
 
 /// Inspect a PDF page's actual content stream and extract unified, non-overlapping editable text
@@ -1519,7 +1748,7 @@ pub fn inspect_page_elements(path: &Path, page_1based: u32) -> Result<PageEditab
     Ok(content)
 }
 
-fn ensure_edit_standard_font(
+pub(crate) fn ensure_edit_standard_font(
     doc: &mut Document,
     page_id: ObjectId,
     family: &str,
@@ -1567,29 +1796,6 @@ fn ensure_edit_standard_font(
         }
     }
     Ok(key.to_string())
-}
-
-/// Encode UTF-8 text cleanly into WinAnsi (Windows-1252) bytes for Standard-14 Type1 fonts.
-pub(crate) fn encode_winansi_bytes(text: &str) -> Vec<u8> {
-    let mut out = Vec::with_capacity(text.len());
-    for ch in text.chars() {
-        let b = match ch {
-            '\u{0020}'..='\u{007E}' | '\u{00A0}'..='\u{00FF}' => ch as u8,
-            '\u{20AC}' => 0x80, // €
-            '\u{2018}' => 0x91, // ‘
-            '\u{2019}' => 0x92, // ’
-            '\u{201C}' => 0x93, // “
-            '\u{201D}' => 0x94, // ”
-            '\u{2022}' => 0x95, // •
-            '\u{2013}' => 0x96, // –
-            '\u{2014}' => 0x97, // —
-            '\u{2122}' => 0x99, // ™
-            '\t' => b' ',
-            _ => b'?',
-        };
-        out.push(b);
-    }
-    out
 }
 
 fn blank_text_operations(ops: &mut [Operation], op_indices: &[usize]) -> Result<()> {
@@ -1651,7 +1857,7 @@ fn append_replacement_text_ops(
         if line_idx > 0 {
             ops.push(Operation::new("T*", vec![]));
         }
-        let encoded = encode_winansi_bytes(line.trim_end_matches('\r'));
+        let encoded = crate::page::encode_winansi_bytes(line.trim_end_matches('\r'));
         ops.push(Operation::new(
             "Tj",
             vec![Object::String(encoded, lopdf::StringFormat::Literal)],

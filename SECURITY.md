@@ -6,19 +6,20 @@ Quinti is built for sensitive documents — contracts, tax filings, medical reco
 
 | Version | Supported |
 | :--- | :---: |
-| `1.0.x` | Yes |
+| Latest release | Yes |
 
 ## Security Architecture
 
 - **Memory Safety (`#![forbid(unsafe_code)]`)**: `crates/pdf-core`, `apps/cli`, and `apps/desktop/src-tauri` forbid `unsafe` Rust at compile time, with zero native C/C++ PDFium or Poppler shared libraries.
 - **Release Binary Hardening**: Release builds compile with `overflow-checks = true`, `lto = "fat"`, `strip = true`, and `panic = "abort"` to prevent silent integer wraparound on hostile PDFs and remove debug symbols and unwind metadata.
-- **Zero-Network Desktop Sandbox**: The Tauri 2 desktop app enforces a strict Content Security Policy (`connect-src 'none'`, `script-src 'self'`, `object-src 'none'`), ships with production source maps disabled (`sourcemap: false`), uses least-privilege Tauri capabilities, and wipes session temp files on clean exit.
+- **No Network by Default**: The Tauri 2 desktop app enforces a strict Content Security Policy (`script-src 'self'`, `object-src 'none'`). Its interface can only connect to one address: the GitHub release information of this project, asked only when the user looks for a new version. It uses least-privilege Tauri capabilities. See [PRIVACY](PRIVACY.md).
 - **Opt-In Sandboxed MCP Server**: `quinti mcp` binds no network ports, runs only over stdin/stdout when launched by an AI client, and supports strict access gating:
   - `--read-root <DIR>` — canonicalizes and jails every input path inside approved read directories (blocks `../` and symlink escapes).
   - `--write-root <DIR>` — canonicalizes and jails every output path inside approved write directories.
   - `--read-only` — disables and hides all mutating/exporting tools.
   - `--max-file-mb <N>` — rejects oversized hostile inputs before parsing (default `100` MB).
-- **Verified Checksums**: Every GitHub Release includes `SHA256SUMS.txt` so installers and binaries can be verified before execution.
+- **Signing Keys**: Digital signatures use the certificate for the moment of signing only. Passwords are not stored, and keys installed in Windows never leave it.
+- **Verified Checksums**: The release workflow publishes `SHA256SUMS.txt` with every release, so installers and binaries can be verified before execution.
 
 ## Reporting a Vulnerability
 

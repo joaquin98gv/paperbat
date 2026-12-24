@@ -2,30 +2,39 @@
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use pdf_core::{
-    BookmarkItem, CompressOptions, CompressPreset, CompressionReport, CropMargins, FormFieldInfo,
-    HeaderFooterConfig, ImageExportFormat, NormPoint, NormalizedRect, OcrReport,
-    PageEditableContent, PageTransform, PdfMetadata, PdfSummary, PreflightReport, RedactReport,
-    RgbColor, SearchHit, TemplateKind, XlsxReport, add_freehand_ink, add_header_footer_bates,
-    add_highlight_rect, add_redact_rect, add_stamp, add_sticky_note, add_text_annotation,
-    add_watermark, burst_pdf, compare_pdfs, compress_pdf, create_sample_pdf, create_template_pdf,
-    crop_pages, delete_pdf_image, docx_to_pdf, edit_text_block_in_place, export_pages_to_images,
-    export_to_docx, export_to_html, export_to_markdown, export_to_xlsx, extract_text,
-    fill_form_fields, find_and_replace_text, images_to_pdf, insert_blank_page,
-    insert_image_on_page, inspect_page_elements, inspect_pdf, list_bookmarks, list_form_fields,
-    merge_pdfs, ocr_pdf, parse_page_ranges, preflight_audit, protect_pdf, redact_text,
-    render_page_png, reorder_and_transform, replace_pdf_image, sanitize_metadata, search_text,
-    split_pdf, stamp_signature_png, summarize_pdf, unlock_pdf, update_metadata,
+    AccessibilityOptions, AccessibilityReport, ArchiveReport, BookmarkItem, CertificateSource,
+    CommentInfo, CompressOptions, CompressPreset, CompressionReport, CropMargins, FormFieldInfo,
+    FormFieldSpec, HeaderFooterConfig, ImageExportFormat, NormPoint, NormalizedRect, OcrReport,
+    PageEditableContent, PageLink, PageTransform, ParagraphLook, PdfMetadata, PdfSummary,
+    PreflightReport, RedactReport, RgbColor, SearchHit, SignatureInfo, SignatureOptions,
+    SigningCertificate, TemplateKind, XlsxReport, add_form_field, add_freehand_ink,
+    add_header_footer_bates, add_highlight_rect, add_redact_rect, add_stamp, add_sticky_note,
+    add_text_annotation, add_watermark, burst_pdf, check_accessibility, compare_pdfs, compress_pdf,
+    convert_to_pdfa, create_sample_pdf, create_template_pdf, crop_pages, delete_comment,
+    delete_form_field, delete_pdf_image, edit_comment, edit_paragraph, edit_text_block_in_place,
+    export_pages_to_images, export_to_docx, export_to_html, export_to_markdown, export_to_pptx,
+    export_to_xlsx, extract_text, fill_form_fields, find_and_replace_text, images_to_pdf,
+    insert_blank_page, insert_image_on_page, inspect_page_elements, inspect_pdf, list_bookmarks,
+    list_comments, list_form_fields, list_links, list_signatures, list_signing_certificates,
+    make_accessible, merge_pdfs, ocr_pdf, office_to_pdf, parse_page_ranges, preflight_audit,
+    protect_pdf, redact_text, render_page_png, reorder_and_transform, replace_pdf_image,
+    reply_comment, safe_uri, sanitize_metadata, search_text, sign_pdf, split_pdf,
+    stamp_signature_png, summarize_pdf, unlock_pdf, update_metadata,
 };
+use quinti_printing::{Job as PrintJob, Layout as PrintLayout, Printer, PrinterSetup, Sheet};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
 use tauri::{
     Emitter, Manager, WindowEvent,
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
+
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -36,7 +45,8 @@ fn extract_pdf_args(args: &[String]) -> Vec<String> {
         .skip(1)
         .filter(|a| {
             let lo = a.to_lowercase();
-            !a.starts_with('-') && (lo.ends_with(".pdf") || lo.ends_with(".docx"))
+            let known = [".pdf", ".docx", ".xlsx", ".xlsm", ".pptx", ".ppsx"];
+            !a.starts_with('-') && known.iter().any(|ext| lo.ends_with(ext))
         })
         .filter(|a| std::path::Path::new(a).exists())
         .cloned()
@@ -64,7 +74,65 @@ fn session_temp_dir() -> PathBuf {
     std::env::temp_dir().join(format!("quinti-session-{}", std::process::id()))
 }
 
+/// Some open document has changes that were not saved.
+static UNSAVED: AtomicBool = AtomicBool::new(false);
+
+#[tauri::command]
+fn cmd_set_unsaved(unsaved: bool) {
+    UNSAVED.store(unsaved, Ordering::Relaxed);
+}
+
+/// Files of a session that ended with unsaved changes are kept this long, to recover them.
+const KEEP_UNSAVED: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+fn remove_old_sessions() {
+    let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let is_session = entry
+            .file_name()
+            .to_string_lossy()
+            .strip_prefix("quinti-session-")
+            .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()));
+        // `metadata` of an entry does not follow links
+        let is_old = entry.metadata().is_ok_and(|m| {
+            m.is_dir()
+                && m.modified()
+                    .is_ok_and(|t| t.elapsed().is_ok_and(|age| age > KEEP_UNSAVED))
+        });
+        if is_session && is_old {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// Ask before something that cannot be undone.
+#[tauri::command]
+async fn cmd_confirm(
+    window: tauri::WebviewWindow,
+    text: String,
+    accept: String,
+    cancel: String,
+) -> bool {
+    tauri::async_runtime::spawn_blocking(move || {
+        window
+            .dialog()
+            .message(text)
+            .title("Quinti")
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancelCustom(accept, cancel))
+            .parent(&window)
+            .blocking_show()
+    })
+    .await
+    .unwrap_or(false)
+}
+
 fn cleanup_session_temp() {
+    if UNSAVED.load(Ordering::Relaxed) {
+        return;
+    }
     let dir = session_temp_dir();
     if dir.exists() {
         let _ = std::fs::remove_dir_all(&dir);
@@ -217,6 +285,121 @@ async fn cmd_render_page(path: String, page: u32, scale: f32) -> Result<Rendered
     .map_err(|e| e.to_string())
 }
 
+async fn printing<T: Send + 'static>(
+    run: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let done = tauri::async_runtime::spawn_blocking(run).await;
+    done.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn cmd_printers() -> Result<Vec<Printer>, String> {
+    printing(quinti_printing::printers).await
+}
+
+#[tauri::command]
+async fn cmd_printer_setup(
+    printer: String,
+    paper: Option<i16>,
+    settings: Vec<u8>,
+) -> Result<PrinterSetup, String> {
+    printing(move || quinti_printing::printer_setup(&printer, paper, &settings)).await
+}
+
+/// The window of the printer itself. `None` if it was cancelled.
+#[tauri::command]
+async fn cmd_printer_dialog(
+    window: tauri::WebviewWindow,
+    printer: String,
+    settings: Vec<u8>,
+) -> Result<Option<Vec<u8>>, String> {
+    #[cfg(windows)]
+    let owner = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+    #[cfg(not(windows))]
+    let owner = {
+        let _ = window;
+        0
+    };
+    printing(move || quinti_printing::settings_dialog(&printer, &settings, owner)).await
+}
+
+/// Size of every page in millimeters, for [`cmd_print_plan`].
+#[tauri::command]
+async fn cmd_print_sizes(path: String) -> Result<Vec<(f32, f32)>, String> {
+    printing(move || quinti_printing::page_sizes(&PathBuf::from(path))).await
+}
+
+#[tauri::command]
+fn cmd_print_plan(sizes: Vec<(f32, f32)>, layout: PrintLayout) -> Vec<Sheet> {
+    quinti_printing::plan(&sizes, &layout)
+}
+
+#[tauri::command]
+async fn cmd_print(path: String, sheets: Vec<Sheet>, job: PrintJob) -> Result<(), String> {
+    printing(move || quinti_printing::print(&PathBuf::from(path), &sheets, &job)).await
+}
+
+/// Open a link of a document in the browser or mail program.
+#[tauri::command]
+fn cmd_open_link(uri: String) -> Result<(), String> {
+    let uri = safe_uri(&uri).ok_or("This link cannot be opened")?;
+    tauri_plugin_opener::open_url(uri, None::<&str>).map_err(|e| e.to_string())
+}
+
+/// Bytes of an image given as a data URL, or as plain base64.
+fn decode_data_url(url: &str) -> pdf_core::Result<Vec<u8>> {
+    let data = url.split_once(',').map_or(url, |(_, data)| data);
+    STANDARD
+        .decode(data)
+        .map_err(|e| pdf_core::PdfError::InvalidInput(format!("Invalid PNG base64: {e}")))
+}
+
+/// Run something slow without blocking the window.
+async fn off_thread<T: Send + 'static>(
+    work: impl FnOnce() -> pdf_core::Result<T> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn cmd_list_links(path: PathBuf) -> Result<HashMap<u32, Vec<PageLink>>, String> {
+    off_thread(move || list_links(&path)).await
+}
+
+#[tauri::command]
+async fn cmd_list_comments(path: PathBuf) -> Result<Vec<CommentInfo>, String> {
+    off_thread(move || list_comments(&path)).await
+}
+
+#[tauri::command]
+async fn cmd_reply_comment(
+    input: PathBuf,
+    id: String,
+    author: String,
+    text: String,
+    output: PathBuf,
+) -> Result<(), String> {
+    off_thread(move || reply_comment(&input, &id, &author, &text, &output)).await
+}
+
+#[tauri::command]
+async fn cmd_edit_comment(
+    input: PathBuf,
+    id: String,
+    text: String,
+    output: PathBuf,
+) -> Result<(), String> {
+    off_thread(move || edit_comment(&input, &id, &text, &output)).await
+}
+
+#[tauri::command]
+async fn cmd_delete_comment(input: PathBuf, id: String, output: PathBuf) -> Result<(), String> {
+    off_thread(move || delete_comment(&input, &id, &output)).await
+}
+
 #[tauri::command]
 async fn cmd_extract_text(path: String, pages: Option<String>) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -305,13 +488,7 @@ async fn cmd_stamp_signature(
     output: String,
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let raw_b64 = signature_png_base64
-            .split_once(',')
-            .map(|(_, b)| b)
-            .unwrap_or(&signature_png_base64);
-        let png_bytes = STANDARD
-            .decode(raw_b64)
-            .map_err(|e| pdf_core::PdfError::InvalidInput(format!("Invalid PNG base64: {e}")))?;
+        let png_bytes = decode_data_url(&signature_png_base64)?;
         stamp_signature_png(
             &PathBuf::from(input),
             page,
@@ -562,20 +739,12 @@ async fn cmd_summarize_pdf(path: String, max_points: usize) -> Result<PdfSummary
 
 #[tauri::command]
 async fn cmd_create_template_pdf(kind: TemplateKind) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let slug = match kind {
-            TemplateKind::Invoice => "invoice",
-            TemplateKind::Resume => "resume",
-            TemplateKind::MeetingNotes => "meeting-notes",
-            TemplateKind::Flyer => "flyer",
-        };
-        let out = std::env::temp_dir().join(format!("quinti-template-{slug}.pdf"));
-        create_template_pdf(kind, &out)?;
-        Ok::<_, pdf_core::PdfError>(out.to_string_lossy().to_string())
+    let output = cmd_create_temp_output("template".to_string())?;
+    off_thread(move || {
+        create_template_pdf(kind, &PathBuf::from(&output))?;
+        Ok(output)
     })
     .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -918,25 +1087,96 @@ async fn cmd_delete_pdf_image(
 }
 
 #[tauri::command]
-async fn cmd_docx_to_pdf(input: String, output: String) -> Result<u32, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        docx_to_pdf(&PathBuf::from(input), &PathBuf::from(output))
-    })
-    .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| e.to_string())
+async fn cmd_office_to_pdf(input: PathBuf, output: PathBuf) -> Result<u32, String> {
+    off_thread(move || office_to_pdf(&input, &output)).await
+}
+
+#[tauri::command]
+async fn cmd_check_accessibility(path: PathBuf) -> Result<AccessibilityReport, String> {
+    off_thread(move || check_accessibility(&path)).await
+}
+
+#[tauri::command]
+async fn cmd_make_accessible(
+    input: PathBuf,
+    options: AccessibilityOptions,
+    output: PathBuf,
+) -> Result<(), String> {
+    off_thread(move || make_accessible(&input, &options, &output)).await
+}
+
+#[tauri::command]
+async fn cmd_convert_to_pdfa(input: PathBuf, output: PathBuf) -> Result<ArchiveReport, String> {
+    off_thread(move || convert_to_pdfa(&input, &output)).await
+}
+
+#[tauri::command]
+async fn cmd_export_pptx(input: PathBuf, output: PathBuf) -> Result<usize, String> {
+    off_thread(move || export_to_pptx(&input, &output)).await
+}
+
+#[tauri::command]
+async fn cmd_edit_paragraph(
+    input: PathBuf,
+    page: u32,
+    op_index: usize,
+    text: String,
+    look: ParagraphLook,
+    output: PathBuf,
+) -> Result<(), String> {
+    off_thread(move || edit_paragraph(&input, page, op_index, &text, &look, &output)).await
+}
+
+#[tauri::command]
+async fn cmd_add_form_field(
+    input: PathBuf,
+    spec: FormFieldSpec,
+    output: PathBuf,
+) -> Result<(), String> {
+    off_thread(move || add_form_field(&input, &spec, &output)).await
+}
+
+#[tauri::command]
+async fn cmd_delete_form_field(
+    input: PathBuf,
+    name: String,
+    output: PathBuf,
+) -> Result<(), String> {
+    off_thread(move || delete_form_field(&input, &name, &output)).await
+}
+
+#[tauri::command]
+async fn cmd_list_signatures(path: PathBuf) -> Result<Vec<SignatureInfo>, String> {
+    off_thread(move || list_signatures(&path)).await
+}
+
+#[tauri::command]
+async fn cmd_list_signing_certificates() -> Result<Vec<SigningCertificate>, String> {
+    off_thread(list_signing_certificates).await
+}
+
+#[tauri::command]
+async fn cmd_sign_pdf(
+    input: PathBuf,
+    source: CertificateSource,
+    mut options: SignatureOptions,
+    drawn: Option<String>,
+    output: PathBuf,
+) -> Result<String, String> {
+    if let Some(url) = drawn {
+        options.image_png = Some(decode_data_url(&url).map_err(|e| e.to_string())?);
+    }
+    off_thread(move || sign_pdf(&input, &source, &options, &output)).await
 }
 
 #[tauri::command]
 async fn cmd_create_sample_pdf() -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let out = std::env::temp_dir().join("quinti-sample-document.pdf");
-        create_sample_pdf(&out, 4)?;
-        Ok::<_, pdf_core::PdfError>(out.to_string_lossy().to_string())
+    let output = cmd_create_temp_output("sample".to_string())?;
+    off_thread(move || {
+        create_sample_pdf(&PathBuf::from(&output), 4)?;
+        Ok(output)
     })
     .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| e.to_string())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -949,7 +1189,7 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             show_main_window(app);
             for pdf in extract_pdf_args(&argv) {
-                let _ = app.emit("open-pdf-file", pdf);
+                let _ = app.emit("open-file", pdf);
             }
         }))
         .plugin(tauri_plugin_dialog::init())
@@ -1021,6 +1261,7 @@ pub fn run() {
                 tray_builder = tray_builder.icon(icon.clone());
             }
             let _tray = tray_builder.build(app)?;
+            std::thread::spawn(remove_old_sessions);
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -1037,6 +1278,8 @@ pub fn run() {
             cmd_update_metadata,
             cmd_quit_app,
             cmd_create_temp_output,
+            cmd_set_unsaved,
+            cmd_confirm,
             cmd_copy_file,
             cmd_inspect_pdf,
             cmd_render_page,
@@ -1082,8 +1325,30 @@ pub fn run() {
             cmd_find_replace_text,
             cmd_replace_pdf_image,
             cmd_delete_pdf_image,
-            cmd_docx_to_pdf,
+            cmd_office_to_pdf,
+            cmd_export_pptx,
+            cmd_check_accessibility,
+            cmd_make_accessible,
+            cmd_convert_to_pdfa,
+            cmd_edit_paragraph,
+            cmd_add_form_field,
+            cmd_delete_form_field,
+            cmd_list_signatures,
+            cmd_list_signing_certificates,
+            cmd_sign_pdf,
             cmd_create_sample_pdf,
+            cmd_printers,
+            cmd_printer_setup,
+            cmd_printer_dialog,
+            cmd_print_sizes,
+            cmd_print_plan,
+            cmd_print,
+            cmd_open_link,
+            cmd_list_links,
+            cmd_list_comments,
+            cmd_reply_comment,
+            cmd_edit_comment,
+            cmd_delete_comment,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Quinti desktop application");

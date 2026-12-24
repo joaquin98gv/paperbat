@@ -107,6 +107,11 @@ jobs:
           if [ ! -s notes.md ]; then
             echo "Quinti ${tag}" > notes.md
           fi
+      - name: Checksums
+        working-directory: release-assets
+        run: |
+          sha256sum -- * > ../SHA256SUMS.txt
+          mv ../SHA256SUMS.txt .
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}

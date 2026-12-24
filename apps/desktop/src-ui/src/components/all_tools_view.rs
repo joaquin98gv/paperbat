@@ -19,6 +19,11 @@ struct ToolCategory {
     tools: &'static [ToolDef],
 }
 
+/// How many tools the directory lists
+pub fn tool_count() -> usize {
+    ALL_TOOLS_CATEGORIES.iter().map(|c| c.tools.len()).sum()
+}
+
 const ALL_TOOLS_CATEGORIES: &[ToolCategory] = &[
     ToolCategory {
         id: "edit",
@@ -109,6 +114,20 @@ const ALL_TOOLS_CATEGORIES: &[ToolCategory] = &[
                 color: "#22c55e",
                 keywords: &["excel", "xlsx", "table", "tabla", "planilla", "spreadsheet"],
                 icon: IC_GRID,
+            },
+            ToolDef {
+                id: "export_pptx",
+                label: "Export to PowerPoint (.pptx)",
+                description: "One slide per page, with text you can edit.",
+                color: "#f97316",
+                keywords: &[
+                    "powerpoint",
+                    "pptx",
+                    "slides",
+                    "diapositivas",
+                    "presentación",
+                ],
+                icon: IC_LAYERS,
             },
             ToolDef {
                 id: "ocr",
@@ -243,9 +262,24 @@ const ALL_TOOLS_CATEGORIES: &[ToolCategory] = &[
                 icon: IC_PEN,
             },
             ToolDef {
+                id: "digital_sign",
+                label: "Digital signatures",
+                description: "Sign with a certificate and check the signatures of a document.",
+                color: "#8b5cf6",
+                keywords: &[
+                    "certificate",
+                    "certificado",
+                    "firma",
+                    "signature",
+                    "pfx",
+                    "token",
+                ],
+                icon: IC_BADGE,
+            },
+            ToolDef {
                 id: "forms",
-                label: "Fill PDF Forms",
-                description: "Inspect and fill interactive AcroForm fields and checkboxes.",
+                label: "Create and fill forms",
+                description: "Add text fields, checkboxes and lists, or fill those of the PDF.",
                 color: "#3b82f6",
                 keywords: &["form", "acroform", "fields", "fill", "checkbox"],
                 icon: IC_CLIPBOARD,
@@ -454,7 +488,7 @@ pub fn AllToolsView(
                         {svg_icon(IC_SEARCH, 15, "currentColor")}
                         <input
                             type="text"
-                            autofocus=true
+                            node_ref=crate::components::takes_focus()
                             prop:value=move || query.get()
                             on:input=move |ev| set_query.set(event_target_value(&ev))
                             placeholder=tv("Search tools (e.g. sign, merge, docx, redact, bates)…")

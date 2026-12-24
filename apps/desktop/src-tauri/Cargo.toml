@@ -14,8 +14,10 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 pdf-core.workspace = true
+quinti-printing.workspace = true
 tauri = { version = "2.13", features = ["tray-icon", "image-png"] }
 tauri-plugin-dialog = "2.9"
+tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2.5"
 serde.workspace = true
 serde_json.workspace = true

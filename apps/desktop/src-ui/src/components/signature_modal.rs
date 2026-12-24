@@ -467,7 +467,7 @@ pub fn SignatureModal(on_apply: Callback<String>, on_close: Callback<()>) -> imp
                             <input
                                 type="text"
                                 class="input"
-                                autofocus=true
+                                node_ref=crate::components::takes_focus()
                                 prop:value=move || typed_name.get()
                                 on:input=move |ev| set_typed_name.set(event_target_value(&ev))
                                 placeholder=tv("Type your full name (e.g. Alex Morgan)…")

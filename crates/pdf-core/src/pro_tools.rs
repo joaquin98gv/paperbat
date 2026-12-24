@@ -1,3 +1,4 @@
+use crate::annots::draw_annotation;
 use crate::edit_in_place::{mat_point, norm_rect_to_pdf, page_rotation};
 use crate::page::{begin_overlay, displayed_size, displayed_to_user, winansi};
 use crate::{PdfError, Result, RgbColor, extract_text, render_page_png};
@@ -156,117 +157,6 @@ pub fn sanitize_metadata(input: &Path, output: &Path) -> Result<u32> {
     Ok(stripped)
 }
 
-/// Embed a native PDF Sticky Note annotation (/Subtype /Text) + visible comment marker badge.
-#[allow(clippy::too_many_arguments)]
-pub fn add_sticky_note(
-    input: &Path,
-    page_1based: u32,
-    author: &str,
-    comment: &str,
-    x_norm: f32,
-    y_norm: f32,
-    output: &Path,
-) -> Result<()> {
-    if comment.trim().is_empty() {
-        return Err(PdfError::InvalidInput(
-            "Comment text cannot be empty".into(),
-        ));
-    }
-    let mut doc = Document::load(input)?;
-    let pages = doc.get_pages();
-    let total = pages.len() as u32;
-    let Some(&page_id) = pages.get(&page_1based) else {
-        return Err(PdfError::PageOutOfRange {
-            page: page_1based,
-            total,
-        });
-    };
-
-    let (page_w, page_h) = displayed_size(&doc, page_id);
-    let x_pt = x_norm.clamp(0.02, 0.95) * page_w;
-    let y_pt = (page_h - y_norm.clamp(0.02, 0.95) * page_h - 18.0).max(8.0);
-
-    let to_user = displayed_to_user(&doc, page_id);
-    let (ax, ay) = mat_point(to_user, x_pt, y_pt);
-    let (bx, by) = mat_point(to_user, x_pt + 18.0, y_pt + 18.0);
-    let annot_id = doc.add_object(dictionary! {
-        "Type" => "Annot",
-        "Subtype" => "Text",
-        "Rect" => vec![ax.min(bx).into(), ay.min(by).into(), ax.max(bx).into(), ay.max(by).into()],
-        "Contents" => lopdf::text_string(comment),
-        "T" => lopdf::text_string(if author.trim().is_empty() { "Usuario" } else { author }),
-        "Name" => "Comment",
-        "C" => vec![1.0.into(), 0.82.into(), 0.12.into()],
-    });
-
-    // Attach to page's /Annots array
-    let existing_annots = {
-        let pd = doc.get_object(page_id)?.as_dict()?;
-        match pd.get(b"Annots").ok() {
-            Some(Object::Array(arr)) => arr.clone(),
-            Some(Object::Reference(r)) => doc
-                .get_object(*r)
-                .ok()
-                .and_then(|o| o.as_array().ok())
-                .cloned()
-                .unwrap_or_default(),
-            _ => Vec::new(),
-        }
-    };
-    let mut annots = existing_annots;
-    annots.push(Object::Reference(annot_id));
-    if let Ok(pd) = doc.get_object_mut(page_id).and_then(Object::as_dict_mut) {
-        pd.set("Annots", Object::Array(annots));
-    }
-
-    // Also render a clean visible amber sticky-note icon badge so every viewer displays it
-    let font = ensure_font(&mut doc, page_id, true)?;
-    let mut content = begin_overlay(&doc, page_id)?;
-    content.operations.push(Operation::new(
-        "rg",
-        vec![0.98.into(), 0.78.into(), 0.14.into()],
-    ));
-    content.operations.push(Operation::new(
-        "re",
-        vec![x_pt.into(), y_pt.into(), 18.0.into(), 18.0.into()],
-    ));
-    content.operations.push(Operation::new("f", vec![]));
-    content.operations.push(Operation::new(
-        "RG",
-        vec![0.62.into(), 0.42.into(), 0.04.into()],
-    ));
-    content
-        .operations
-        .push(Operation::new("w", vec![1.0.into()]));
-    content.operations.push(Operation::new(
-        "re",
-        vec![x_pt.into(), y_pt.into(), 18.0.into(), 18.0.into()],
-    ));
-    content.operations.push(Operation::new("S", vec![]));
-    content.operations.push(Operation::new("BT", vec![]));
-    content.operations.push(Operation::new(
-        "rg",
-        vec![0.2.into(), 0.14.into(), 0.02.into()],
-    ));
-    content.operations.push(Operation::new(
-        "Tf",
-        vec![Object::Name(font.into_bytes()), 11.0.into()],
-    ));
-    content.operations.push(Operation::new(
-        "Td",
-        vec![(x_pt + 5.5).into(), (y_pt + 5.0).into()],
-    ));
-    content
-        .operations
-        .push(Operation::new("Tj", vec![winansi("!")]));
-    content.operations.push(Operation::new("ET", vec![]));
-    content.operations.push(Operation::new("Q", vec![]));
-
-    doc.change_page_content(page_id, content.encode()?)?;
-    crate::save_doc_atomic(&mut doc, output)?;
-    Ok(())
-}
-
 /// Draw crisp multi-stroke vector freehand ink directly onto a PDF page.
 pub fn add_freehand_ink(
     input: &Path,
@@ -293,39 +183,66 @@ pub fn add_freehand_ink(
     let c = color.clamp();
     let width = stroke_width.clamp(0.5, 16.0);
 
-    let mut content = begin_overlay(&doc, page_id)?;
-    content.operations.push(Operation::new(
-        "RG",
-        vec![c.r.into(), c.g.into(), c.b.into()],
-    ));
-    content
-        .operations
-        .push(Operation::new("w", vec![width.into()]));
-    content.operations.push(Operation::new("J", vec![1.into()])); // round cap
-    content.operations.push(Operation::new("j", vec![1.into()])); // round join
-
-    for stroke in strokes {
-        if stroke.len() < 2 {
-            continue;
-        }
-        let first = stroke[0];
-        let fx = first.x.clamp(0.0, 1.0) * page_w;
-        let fy = (1.0 - first.y.clamp(0.0, 1.0)) * page_h;
-        content
-            .operations
-            .push(Operation::new("m", vec![fx.into(), fy.into()]));
-        for pt in &stroke[1..] {
-            let px = pt.x.clamp(0.0, 1.0) * page_w;
-            let py = (1.0 - pt.y.clamp(0.0, 1.0)) * page_h;
-            content
-                .operations
-                .push(Operation::new("l", vec![px.into(), py.into()]));
-        }
-        content.operations.push(Operation::new("S", vec![]));
+    let points: Vec<Vec<(f32, f32)>> = strokes
+        .iter()
+        .filter(|s| s.len() >= 2)
+        .map(|s| {
+            let place = |p: &NormPoint| {
+                (
+                    p.x.clamp(0.0, 1.0) * page_w,
+                    (1.0 - p.y.clamp(0.0, 1.0)) * page_h,
+                )
+            };
+            s.iter().map(place).collect()
+        })
+        .collect();
+    if points.is_empty() {
+        return Err(PdfError::InvalidInput("No ink strokes provided".into()));
     }
-    content.operations.push(Operation::new("Q", vec![]));
-
-    doc.change_page_content(page_id, content.encode()?)?;
+    let mut area = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+    let mut content = format!("{} {} {} RG {width} w 1 J 1 j", c.r, c.g, c.b);
+    for stroke in &points {
+        for (i, (x, y)) in stroke.iter().enumerate() {
+            content.push_str(&format!("\n{x} {y} {}", if i == 0 { "m" } else { "l" }));
+            area = [
+                area[0].min(*x),
+                area[1].min(*y),
+                area[2].max(*x),
+                area[3].max(*y),
+            ];
+        }
+        content.push_str(" S");
+    }
+    let area = [
+        area[0] - width,
+        area[1] - width,
+        area[2] + width,
+        area[3] + width,
+    ];
+    let to_user = displayed_to_user(&doc, page_id);
+    let ink_list: Vec<Object> = points
+        .iter()
+        .map(|stroke| {
+            let flat = stroke
+                .iter()
+                .flat_map(|p| <[f32; 2]>::from(mat_point(to_user, p.0, p.1)));
+            Object::Array(flat.map(Object::from).collect())
+        })
+        .collect();
+    let ink = dictionary! {
+        "Subtype" => "Ink",
+        "InkList" => ink_list,
+        "C" => vec![c.r.into(), c.g.into(), c.b.into()],
+        "BS" => dictionary! { "W" => width },
+    };
+    draw_annotation(
+        &mut doc,
+        page_id,
+        ink,
+        area,
+        lopdf::Dictionary::new(),
+        content,
+    )?;
     crate::save_doc_atomic(&mut doc, output)?;
     Ok(())
 }
@@ -659,12 +576,14 @@ pub fn summarize_pdf(path: &Path, max_points: usize) -> Result<PdfSummary> {
 pub fn create_template_pdf(kind: TemplateKind, output: &Path) -> Result<()> {
     let mut doc = Document::with_version("1.5");
     let pages_id = doc.new_object_id();
-    let f_reg = doc.add_object(
-        dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" },
-    );
-    let f_bold = doc.add_object(
-        dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica-Bold" },
-    );
+    let mut font = |name: &str| {
+        doc.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "Type1", "BaseFont" => name,
+            "Encoding" => "WinAnsiEncoding",
+        })
+    };
+    let f_reg = font("Helvetica");
+    let f_bold = font("Helvetica-Bold");
     let resources_id = doc.add_object(dictionary! {
         "Font" => dictionary! { "F1" => f_reg, "F2" => f_bold },
     });
@@ -689,21 +608,9 @@ pub fn create_template_pdf(kind: TemplateKind, output: &Path) -> Result<()> {
                     678.0,
                     false,
                 ),
-                (
-                    "DESCRIPCIÓN                                       CANT.     IMPORTE",
-                    630.0,
-                    true,
-                ),
-                (
-                    "1. Primer producto o servicio                              1         1.500,00",
-                    602.0,
-                    false,
-                ),
-                (
-                    "2. Segundo producto o servicio                         1            850,00",
-                    580.0,
-                    false,
-                ),
+                ("DESCRIPCIÓN\tCANT.\tIMPORTE", 630.0, true),
+                ("1. Primer producto o servicio\t1\t1.500,00", 602.0, false),
+                ("2. Segundo producto o servicio\t1\t850,00", 580.0, false),
                 ("TOTAL A PAGAR: 2.350,00", 525.0, true),
                 (
                     "Forma de pago: transferencia o QR. ¡Gracias por tu compra!",
@@ -800,8 +707,14 @@ pub fn create_template_pdf(kind: TemplateKind, output: &Path) -> Result<()> {
                 if bold { 13 } else { 11 }.into(),
             ],
         ));
-        ops.push(Operation::new("Td", vec![44.into(), y.into()]));
-        ops.push(Operation::new("Tj", vec![winansi(text)]));
+        // Tabs separate the columns of a table
+        let mut from = 0;
+        for (part, column) in text.split('\t').zip([44, 320, 400]) {
+            let y: Object = if from == 0 { y.into() } else { 0.into() };
+            ops.push(Operation::new("Td", vec![(column - from).into(), y]));
+            ops.push(Operation::new("Tj", vec![winansi(part)]));
+            from = column;
+        }
         ops.push(Operation::new("ET", vec![]));
     }
 

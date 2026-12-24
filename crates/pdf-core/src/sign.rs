@@ -1,7 +1,7 @@
 use crate::page::{begin_overlay, displayed_size};
 use crate::{PdfError, Result};
 use flate2::{Compression, write::ZlibEncoder};
-use lopdf::{Document, Object, Stream, content::Operation, dictionary};
+use lopdf::{Document, Object, ObjectId, Stream, content::Operation, dictionary};
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::Path;
@@ -25,26 +25,9 @@ fn zlib_compress(data: &[u8]) -> Result<Vec<u8>> {
     Ok(enc.finish()?)
 }
 
-/// Stamp a transparent RGBA PNG (such as a hand-drawn signature or stamp) onto a PDF page
-/// using a genuine PDF `/SMask` soft-mask alpha stream so transparent backgrounds stay transparent.
-pub fn stamp_signature_png(
-    input: &Path,
-    page_1based: u32,
-    png_bytes: &[u8],
-    rect: NormalizedRect,
-    output: &Path,
-) -> Result<()> {
-    let mut doc = Document::load(input)?;
-    let pages = doc.get_pages();
-    let total = pages.len() as u32;
-    let Some(&page_id) = pages.get(&page_1based) else {
-        return Err(PdfError::PageOutOfRange {
-            page: page_1based,
-            total,
-        });
-    };
-
-    let rgba = image::load_from_memory(png_bytes)?.to_rgba8();
+/// Add an image with its transparency, and return it with its size in pixels.
+pub(crate) fn add_png_image(doc: &mut Document, png: &[u8]) -> Result<(ObjectId, u32, u32)> {
+    let rgba = image::load_from_memory(png)?.to_rgba8();
     let img_w = rgba.width();
     let img_h = rgba.height();
     if img_w == 0 || img_h == 0 {
@@ -85,6 +68,29 @@ pub fn stamp_signature_png(
         "SMask" => smask_id,
     };
     let img_id = doc.add_object(Stream::new(img_dict, rgb_compressed));
+    Ok((img_id, img_w, img_h))
+}
+
+/// Stamp a transparent RGBA PNG (such as a hand-drawn signature or stamp) onto a PDF page
+/// using a genuine PDF `/SMask` soft-mask alpha stream so transparent backgrounds stay transparent.
+pub fn stamp_signature_png(
+    input: &Path,
+    page_1based: u32,
+    png_bytes: &[u8],
+    rect: NormalizedRect,
+    output: &Path,
+) -> Result<()> {
+    let mut doc = Document::load(input)?;
+    let pages = doc.get_pages();
+    let total = pages.len() as u32;
+    let Some(&page_id) = pages.get(&page_1based) else {
+        return Err(PdfError::PageOutOfRange {
+            page: page_1based,
+            total,
+        });
+    };
+
+    let (img_id, ..) = add_png_image(&mut doc, png_bytes)?;
     let img_name = format!("Sig{}", img_id.0);
 
     let resources = crate::edit_in_place::page_resources(&doc, page_id);

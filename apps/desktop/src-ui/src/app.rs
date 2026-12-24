@@ -1,3 +1,6 @@
+use crate::components::about_modal::{
+    AboutModal, NewVersion, VERSION, check_for_updates, checks_at_start,
+};
 use crate::components::all_tools_view::AllToolsView;
 use crate::components::document_studio::DocumentStudio;
 use crate::components::home_view::HomeView;
@@ -10,6 +13,7 @@ use crate::tauri_api::{
 };
 use crate::types::{OpenTab, RecentFileEntry, SavedSessionTab, StatusKind, StatusMsg};
 use leptos::prelude::*;
+use std::collections::HashMap;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 
@@ -41,6 +45,45 @@ fn load_saved_session() -> Vec<SavedSessionTab> {
     storage_get(SESSION_STORAGE_KEY)
         .and_then(|raw| serde_json::from_str(&raw).ok())
         .unwrap_or_default()
+}
+
+/// `std::path` does not know the separator of Windows in WebAssembly.
+fn base_name(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+/// Every edit is a temporary file: the tab keeps the name of the document.
+fn show_version(tab: &mut OpenTab, meta: tauri_api::PdfMetadata) {
+    let name = std::mem::take(&mut tab.meta.file_name);
+    tab.meta = meta;
+    tab.meta.file_name = name;
+}
+
+/// Scroll only what is needed to see an element.
+fn bring_into_view(element: &web_sys::Element) {
+    let how = web_sys::ScrollIntoViewOptions::new();
+    how.set_inline(web_sys::ScrollLogicalPosition::Nearest);
+    how.set_block(web_sys::ScrollLogicalPosition::Nearest);
+    element.scroll_into_view_with_scroll_into_view_options(&how);
+}
+
+/// Commands that match a text, those that have it in their name first.
+fn palette_matches(query: &str) -> Vec<&'static PaletteItem> {
+    let query = query.trim().to_lowercase();
+    let has = |text: &'static str| {
+        text.to_lowercase().contains(&query) || t(text).to_lowercase().contains(&query)
+    };
+    let mut found: Vec<&PaletteItem> = PALETTE_ITEMS
+        .iter()
+        .filter(|item| [item.title, item.subtitle, item.badge].into_iter().any(has))
+        .collect();
+    found.sort_by_key(|item| !has(item.title));
+    found
+}
+
+/// Whether the file is in the temporary folder, which is emptied.
+fn is_temporary(path: &str) -> bool {
+    path.contains("quinti-session-")
 }
 
 fn save_session_tabs(tabs: &[OpenTab]) {
@@ -84,8 +127,8 @@ const PALETTE_ITEMS: &[PaletteItem] = &[
     },
     PaletteItem {
         id: "all_tools",
-        title: "All Tools Directory (36 Tools)",
-        subtitle: "Browse all 36 PDF tools",
+        title: "All Tools Directory",
+        subtitle: "Browse all PDF tools",
         badge: "View",
     },
     PaletteItem {
@@ -114,9 +157,15 @@ const PALETTE_ITEMS: &[PaletteItem] = &[
     },
     PaletteItem {
         id: "export",
-        title: "Export PDF (Word .docx / MD / HTML / PNG)",
-        subtitle: "Convert to Word, Markdown, HTML, or images",
+        title: "Export PDF (Word, Excel, PowerPoint, images…)",
+        subtitle: "Convert to Word, Excel, PowerPoint, Markdown, HTML or images",
         badge: "Convert",
+    },
+    PaletteItem {
+        id: "print",
+        title: "Print",
+        subtitle: "Choose the printer, the paper and the size, and see how it comes out",
+        badge: "File",
     },
     PaletteItem {
         id: "organize",
@@ -201,7 +250,18 @@ pub fn App() -> impl IntoView {
     let (lang, set_lang) = signal::<Lang>(load_lang());
     crate::i18n::follow(lang);
     let (menu_open, set_menu_open) = signal(false);
+    let about_open = RwSignal::new(false);
+    let update = RwSignal::new(NewVersion::Unknown);
+    if checks_at_start() {
+        wasm_bindgen_futures::spawn_local(async move {
+            // Without internet there is nothing to tell
+            if let found @ NewVersion::Newer(_) = check_for_updates().await {
+                update.set(found);
+            }
+        });
+    }
     let (shortcuts_open, set_shortcuts_open) = signal(false);
+    let palette_pick = RwSignal::new(0_usize);
     let (palette_open, set_palette_open) = signal(false);
     let (palette_query, set_palette_query) = signal(String::new());
     let (drag_hover, set_drag_hover) = signal(false);
@@ -243,10 +303,17 @@ pub fn App() -> impl IntoView {
         if !current.is_empty() {
             save_session_tabs(&current);
         }
+        // Quitting keeps the edited files, to offer them the next time
+        let unsaved = current.iter().any(|t| t.dirty);
+        wasm_bindgen_futures::spawn_local(async move {
+            let _ = tauri_api::set_unsaved(unsaved).await;
+        });
     });
 
     // Open a PDF path in a new or existing tab
-    let open_path_with_tool = move |path: String, initial_tool: Option<String>| {
+    let open_path_as = move |path: String,
+                             initial_tool: Option<String>,
+                             unsaved: Option<SavedSessionTab>| {
         let existing_id = tabs.with_untracked(|list| {
             list.iter()
                 .find(|t| t.original_path == path || t.meta.file_path == path)
@@ -263,24 +330,24 @@ pub fn App() -> impl IntoView {
             set_active_tab_id.set(id);
             return;
         }
-        let is_docx = path.to_ascii_lowercase().ends_with(".docx");
+        let is_office = tauri_api::is_office(&path);
         set_status.set(StatusMsg {
             kind: StatusKind::Idle,
-            text: if is_docx {
-                "Converting Word document…".to_string()
+            text: if is_office {
+                "Converting the document to PDF…".to_string()
             } else {
                 "Opening PDF…".to_string()
             },
         });
         wasm_bindgen_futures::spawn_local(async move {
-            let effective_path = if is_docx {
-                match tauri_api::create_temp_output("word_doc").await {
-                    Ok(tmp_pdf) => match tauri_api::docx_to_pdf(&path, &tmp_pdf).await {
+            let effective_path = if is_office {
+                match tauri_api::create_temp_output("office").await {
+                    Ok(tmp_pdf) => match tauri_api::office_to_pdf(&path, &tmp_pdf).await {
                         Ok(_) => tmp_pdf,
                         Err(err) => {
                             set_status.set(StatusMsg {
                                 kind: StatusKind::Err,
-                                text: format!("Could not open Word document: {err}"),
+                                text: format!("Could not open the document: {err}"),
                             });
                             return;
                         }
@@ -297,14 +364,18 @@ pub fn App() -> impl IntoView {
                 path.clone()
             };
 
+            // Where it is saved, which for recovered work is not the file that is opened
+            let original = unsaved
+                .as_ref()
+                .map_or(&path, |saved| &saved.original_path)
+                .clone();
             match tauri_api::inspect_pdf(&effective_path).await {
                 Ok(mut meta) => {
-                    if is_docx {
-                        let nice_name = std::path::Path::new(&path)
-                            .file_name()
-                            .map(|s| s.to_string_lossy().to_string())
-                            .unwrap_or_else(|| meta.file_name.clone());
-                        meta.file_name = nice_name;
+                    if let Some(saved) = &unsaved {
+                        meta.file_name = saved.file_name.clone();
+                    }
+                    if is_office {
+                        meta.file_name = base_name(&path).to_string();
                     }
                     let tab_id = format!(
                         "tab-{}-{}",
@@ -312,13 +383,13 @@ pub fn App() -> impl IntoView {
                         (js_sys::Math::random() * 10000.0) as u32
                     );
                     let entry = RecentFileEntry {
-                        path: path.clone(),
+                        path: original.clone(),
                         name: meta.file_name.clone(),
                         pages: meta.page_count,
                         size_bytes: meta.file_size_bytes,
                         opened_at: now_hhmm(),
                         starred: recent_files
-                            .with_untracked(|r| r.iter().any(|x| x.path == path && x.starred)),
+                            .with_untracked(|r| r.iter().any(|x| x.path == original && x.starred)),
                     };
                     let msg = format!(
                         "Opened {} ({} pages · {})",
@@ -328,23 +399,25 @@ pub fn App() -> impl IntoView {
                     );
                     let new_tab = OpenTab {
                         id: tab_id.clone(),
-                        original_path: if is_docx {
+                        original_path: if is_office {
                             effective_path
                         } else {
-                            path.clone()
+                            original.clone()
                         },
                         meta,
                         undo_stack: Vec::new(),
                         redo_stack: Vec::new(),
-                        dirty: false,
+                        dirty: is_office || unsaved.as_ref().is_some_and(|saved| saved.dirty),
                         initial_tool,
                     };
                     set_tabs.update(|list| list.push(new_tab));
                     set_active_tab_id.set(tab_id);
-                    set_recent_files.update(|list| {
-                        list.retain(|x| x.path != path);
-                        list.insert(0, entry);
-                    });
+                    if !is_temporary(&original) {
+                        set_recent_files.update(|list| {
+                            list.retain(|x| x.path != original);
+                            list.insert(0, entry);
+                        });
+                    }
                     set_recoverable_session.set(Vec::new());
                     set_status.set(StatusMsg {
                         kind: StatusKind::Ok,
@@ -361,6 +434,9 @@ pub fn App() -> impl IntoView {
         });
     };
 
+    let open_path_with_tool =
+        move |path: String, initial_tool: Option<String>| open_path_as(path, initial_tool, None);
+
     let open_path_cb = Callback::new(move |path: String| {
         open_path_with_tool(path, None);
     });
@@ -373,10 +449,21 @@ pub fn App() -> impl IntoView {
         });
     });
 
+    // Made by Quinti: it asks where to save it, and until then it lives in the temporary folder
+    let open_new = move |path: String, name: String| {
+        let new = SavedSessionTab {
+            original_path: path.clone(),
+            working_path: path.clone(),
+            file_name: format!("{name}.pdf"),
+            dirty: false,
+        };
+        open_path_as(path, None, Some(new));
+    };
+
     let create_sample_cb = Callback::new(move |_: ()| {
         wasm_bindgen_futures::spawn_local(async move {
             match tauri_api::create_sample_pdf().await {
-                Ok(path) => open_path_with_tool(path, None),
+                Ok(path) => open_new(path, t("Sample document").to_string()),
                 Err(err) => set_status.set(StatusMsg {
                     kind: StatusKind::Err,
                     text: err,
@@ -388,7 +475,15 @@ pub fn App() -> impl IntoView {
     let create_template_cb = Callback::new(move |kind: String| {
         wasm_bindgen_futures::spawn_local(async move {
             match tauri_api::create_template_pdf(&kind).await {
-                Ok(path) => open_path_with_tool(path, None),
+                Ok(path) => {
+                    let name = match kind.as_str() {
+                        "invoice" => t("Invoice"),
+                        "resume" => t("Resume"),
+                        "flyer" => t("Event Flyer"),
+                        _ => t("Meeting Notes"),
+                    };
+                    open_new(path, name.to_string());
+                }
                 Err(err) => set_status.set(StatusMsg {
                     kind: StatusKind::Err,
                     text: err,
@@ -472,7 +567,7 @@ pub fn App() -> impl IntoView {
                             let prev_path = tab.meta.file_path.clone();
                             tab.undo_stack.push(prev_path);
                             tab.redo_stack.clear();
-                            tab.meta = new_meta;
+                            show_version(tab, new_meta);
                             tab.dirty = true;
                         }
                     });
@@ -507,7 +602,7 @@ pub fn App() -> impl IntoView {
                     {
                         tab.redo_stack.push(tab.meta.file_path.clone());
                         tab.dirty = popped != tab.original_path;
-                        tab.meta = meta;
+                        show_version(tab, meta);
                     }
                 });
                 set_status.set(StatusMsg {
@@ -536,13 +631,49 @@ pub fn App() -> impl IntoView {
                     {
                         tab.undo_stack.push(tab.meta.file_path.clone());
                         tab.dirty = popped != tab.original_path;
-                        tab.meta = meta;
+                        show_version(tab, meta);
                     }
                 });
                 set_status.set(StatusMsg {
                     kind: StatusKind::Ok,
                     text: "Redid edit".to_string(),
                 });
+            }
+        });
+    });
+
+    let save_as_cb = Callback::new(move |_: ()| {
+        let cur_id = active_tab_id.get_untracked();
+        let pair = tabs.with_untracked(|list| {
+            list.iter()
+                .find(|t| t.id == cur_id)
+                .map(|t| (t.meta.file_path.clone(), t.meta.file_name.clone()))
+        });
+        let Some((working, name)) = pair else {
+            return;
+        };
+        wasm_bindgen_futures::spawn_local(async move {
+            let name = std::path::Path::new(&name).with_extension("pdf");
+            if let Some(dest) = tauri_api::pick_save_pdf(&name.to_string_lossy()).await {
+                match tauri_api::copy_file(&working, &dest).await {
+                    Ok(()) => {
+                        set_tabs.update(|list| {
+                            if let Some(t) = list.iter_mut().find(|t| t.id == cur_id) {
+                                t.original_path = dest.clone();
+                                t.meta.file_name = base_name(&dest).to_string();
+                                t.dirty = false;
+                            }
+                        });
+                        set_status.set(StatusMsg {
+                            kind: StatusKind::Ok,
+                            text: format!("Saved copy to {dest}"),
+                        });
+                    }
+                    Err(err) => set_status.set(StatusMsg {
+                        kind: StatusKind::Err,
+                        text: err,
+                    }),
+                }
             }
         });
     });
@@ -561,6 +692,11 @@ pub fn App() -> impl IntoView {
         let Some((working, orig, name)) = pair else {
             return;
         };
+        // Made by Quinti, such as a converted Word file: it has no place of its own yet
+        if is_temporary(&orig) {
+            save_as_cb.run(());
+            return;
+        }
         wasm_bindgen_futures::spawn_local(async move {
             match tauri_api::copy_file(&working, &orig).await {
                 Ok(()) => {
@@ -582,41 +718,7 @@ pub fn App() -> impl IntoView {
         });
     });
 
-    let save_as_cb = Callback::new(move |_: ()| {
-        let cur_id = active_tab_id.get_untracked();
-        let pair = tabs.with_untracked(|list| {
-            list.iter()
-                .find(|t| t.id == cur_id)
-                .map(|t| (t.meta.file_path.clone(), t.meta.file_name.clone()))
-        });
-        let Some((working, name)) = pair else {
-            return;
-        };
-        wasm_bindgen_futures::spawn_local(async move {
-            if let Some(dest) = tauri_api::pick_save_pdf(&name).await {
-                match tauri_api::copy_file(&working, &dest).await {
-                    Ok(()) => {
-                        set_tabs.update(|list| {
-                            if let Some(t) = list.iter_mut().find(|t| t.id == cur_id) {
-                                t.original_path = dest.clone();
-                                t.dirty = false;
-                            }
-                        });
-                        set_status.set(StatusMsg {
-                            kind: StatusKind::Ok,
-                            text: format!("Saved copy to {dest}"),
-                        });
-                    }
-                    Err(err) => set_status.set(StatusMsg {
-                        kind: StatusKind::Err,
-                        text: err,
-                    }),
-                }
-            }
-        });
-    });
-
-    let close_tab = move |id: String| {
+    let close_now = move |id: String| {
         set_tabs.update(|list| list.retain(|t| t.id != id));
         if active_tab_id.get_untracked() == id {
             let fallback = tabs.with_untracked(|list| {
@@ -629,6 +731,23 @@ pub fn App() -> impl IntoView {
         if tabs.with_untracked(|l| l.is_empty()) {
             storage_remove(SESSION_STORAGE_KEY);
         }
+    };
+
+    let close_tab = move |id: String| {
+        let unsaved = tabs.with_untracked(|list| {
+            let tab = list.iter().find(|t| t.id == id && t.dirty);
+            tab.map(|t| t.meta.file_name.clone())
+        });
+        let Some(name) = unsaved else {
+            close_now(id);
+            return;
+        };
+        wasm_bindgen_futures::spawn_local(async move {
+            let question = tp(&format!("{name} has changes that were not saved."));
+            if tauri_api::confirm(&question, t("Close without saving"), t("Cancel")).await {
+                close_now(id);
+            }
+        });
     };
 
     // Startup files + Tauri events (file association, System Tray, OS drag-and-drop)
@@ -665,10 +784,7 @@ pub fn App() -> impl IntoView {
                     .collect();
                 let docs: Vec<String> = paths
                     .iter()
-                    .filter(|p| {
-                        let lo = p.to_ascii_lowercase();
-                        lo.ends_with(".pdf") || lo.ends_with(".docx")
-                    })
+                    .filter(|p| p.to_ascii_lowercase().ends_with(".pdf") || tauri_api::is_office(p))
                     .cloned()
                     .collect();
                 let imgs: Vec<String> = paths
@@ -716,11 +832,16 @@ pub fn App() -> impl IntoView {
                         e.prevent_default();
                         set_palette_open.update(|v| *v = !*v);
                         set_palette_query.set(String::new());
+                        palette_pick.set(0);
                         return;
                     }
                     if key == "Escape" {
                         if palette_open.get_untracked() {
                             set_palette_open.set(false);
+                            return;
+                        }
+                        if about_open.get_untracked() {
+                            about_open.set(false);
                             return;
                         }
                         if shortcuts_open.get_untracked() {
@@ -731,6 +852,11 @@ pub fn App() -> impl IntoView {
                             set_menu_open.set(false);
                             return;
                         }
+                    }
+                    // Without a document there is nothing to print, and the web view would print
+                    // the window itself
+                    if ctrl && key.eq_ignore_ascii_case("p") {
+                        e.prevent_default();
                     }
                     if ctrl && key.eq_ignore_ascii_case("o") {
                         e.prevent_default();
@@ -782,7 +908,21 @@ pub fn App() -> impl IntoView {
             || tabs.with(|list| list.iter().any(|t| t.id == id));
         if known { id } else { "home".to_string() }
     });
+    let reading_places = StoredValue::new(HashMap::new());
     let app_owner = StoredValue::new(Owner::current().unwrap_or_default());
+
+    // With many tabs, the one that is opened comes into view
+    Effect::new(move |_| {
+        active_tab_id.track();
+        tabs.with(Vec::len);
+        request_animation_frame(|| {
+            let document = web_sys::window().and_then(|w| w.document());
+            let tab = document.and_then(|d| d.query_selector(".doc-tab.active").ok().flatten());
+            if let Some(tab) = tab {
+                bring_into_view(&tab);
+            }
+        });
+    });
 
     // The tools directory acts on the document the user was looking at
     let (last_doc_id, set_last_doc_id) = signal(String::new());
@@ -800,6 +940,63 @@ pub fn App() -> impl IntoView {
             tab.map(|t| t.meta.file_name.clone())
         })
     });
+
+    // The menu of the web view offers to print or reload the window, which makes no sense here.
+    // Text fields keep theirs, and selected text can be copied.
+    let (copy_menu, set_copy_menu) = signal(None::<(i32, i32, String)>);
+    let on_menu = window_event_listener(leptos::ev::contextmenu, move |e| {
+        let target = e
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok());
+        if target.is_some_and(|el| matches!(el.tag_name().as_str(), "INPUT" | "TEXTAREA")) {
+            return;
+        }
+        e.prevent_default();
+        let selected = web_sys::window().and_then(|w| w.get_selection().ok().flatten());
+        let text = selected
+            .map(|s| String::from(s.to_string()))
+            .unwrap_or_default();
+        // Near the edges it moves inside the window
+        let edge = |side: Option<Result<wasm_bindgen::JsValue, _>>| {
+            side.and_then(Result::ok)
+                .and_then(|v| v.as_f64())
+                .unwrap_or(9e9) as i32
+        };
+        let window = web_sys::window();
+        let place = (
+            e.client_x()
+                .min(edge(window.as_ref().map(|w| w.inner_width())) - 100),
+            e.client_y()
+                .min(edge(window.as_ref().map(|w| w.inner_height())) - 48),
+        );
+        set_copy_menu.set((!text.trim().is_empty()).then_some((place.0, place.1, text)));
+    });
+    let on_press = window_event_listener(leptos::ev::pointerdown, move |e| {
+        let target = e
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok());
+        let inside = target.is_some_and(|el| el.closest(".copy-menu").ok().flatten().is_some());
+        if !inside && copy_menu.with_untracked(Option::is_some) {
+            set_copy_menu.set(None);
+        }
+    });
+    on_cleanup(move || {
+        on_menu.remove();
+        on_press.remove();
+    });
+
+    // The chosen command stays in view while the arrows go through the list
+    let scrolls_into_view = move |i: usize| {
+        let row = NodeRef::<leptos::html::Button>::new();
+        Effect::new(move |_| {
+            if palette_pick.get() == i
+                && let Some(row) = row.get()
+            {
+                bring_into_view(&row);
+            }
+        });
+        row
+    };
 
     let run_command = move |cmd: &str| {
         set_palette_open.set(false);
@@ -869,6 +1066,9 @@ pub fn App() -> impl IntoView {
                                          <button type="button" on:click=move |_| { set_menu_open.set(false); create_sample_cb.run(()); }>
                                              {tv("New Sample PDF")}
                                          </button>
+                                         <button type="button" on:click=move |_| { set_menu_open.set(false); run_command("print"); }>
+                                             {tv("Print… (Ctrl+P)")}
+                                         </button>
                                          <button type="button" on:click=move |_| { set_menu_open.set(false); combine_files_cb.run(()); }>
                                              {tv("Combine PDFs…")}
                                          </button>
@@ -877,6 +1077,9 @@ pub fn App() -> impl IntoView {
                                          </button>
                                          <button type="button" on:click=move |_| { set_menu_open.set(false); set_shortcuts_open.set(true); }>
                                              {tv("Keyboard Shortcuts (?)")}
+                                         </button>
+                                         <button type="button" on:click=move |_| { set_menu_open.set(false); about_open.set(true); }>
+                                             {tv("About and new versions…")}
                                          </button>
                                          <div class="dropdown-divider" />
                                          <button type="button" style="color:var(--danger)" on:click=move |_| {
@@ -901,6 +1104,7 @@ pub fn App() -> impl IntoView {
                              <button
                                  type="button"
                                  class=move || if active_tab_id.get() == "all_tools" { "chrome-btn active" } else { "chrome-btn" }
+                                 title=move || lang.get().all_tools()
                                  on:click=move |_| set_active_tab_id.set("all_tools".to_string())
                              >
                                  {svg_icon(IC_GRID, 15, "currentColor")}
@@ -946,6 +1150,7 @@ pub fn App() -> impl IntoView {
                              <button
                                  type="button"
                                  class=move || if active_tab_id.get() == "spaces" { "chrome-btn spaces-pill active" } else { "chrome-btn spaces-pill" }
+                                 title=move || lang.get().work_across_files()
                                  on:click=move |_| set_active_tab_id.set("spaces".to_string())
                              >
                                  {svg_icon(IC_LAYERS, 14, "#f472b6")}
@@ -955,6 +1160,7 @@ pub fn App() -> impl IntoView {
                              <button
                                  type="button"
                                  class="chrome-btn chrome-btn-outline"
+                                 title=tv("Create")
                                  on:click=move |_| create_sample_cb.run(())
                              >
                                  {svg_icon(IC_PLUS, 14, "currentColor")}
@@ -1040,7 +1246,11 @@ pub fn App() -> impl IntoView {
                                          let saved = recoverable_session.get_untracked();
                                          set_recoverable_session.set(Vec::new());
                                          for item in saved {
-                                             open_path_with_tool(item.working_path, None);
+                                             if item.dirty {
+                                                 open_path_as(item.working_path.clone(), None, Some(item));
+                                             } else {
+                                                 open_path_with_tool(item.original_path, None);
+                                             }
                                          }
                                      }
                                  >
@@ -1125,6 +1335,7 @@ pub fn App() -> impl IntoView {
                                  view! {
                                      <DocumentStudio
                                          tab=tab_sig
+                                         reading_places=reading_places
                                          on_apply_edit=on_apply_edit
        on_tool_opened=on_tool_opened
                                          on_undo=undo_cb
@@ -1156,6 +1367,17 @@ pub fn App() -> impl IntoView {
                          }}
                      </div>
 
+                     {move || copy_menu.get().map(|(x, y, text)| view! {
+                         <div class="copy-menu" style=format!("left:{x}px;top:{y}px")>
+                             <button type="button" on:click=move |_| {
+                                 let _ = crate::components::document_studio::copy_to_clipboard(&text);
+                                 set_copy_menu.set(None);
+                             }>
+                                 {tv("Copy")}
+                             </button>
+                         </div>
+                     })}
+
                      // Bottom Status Bar
                      <footer class="status-bar">
                          <span class=move || match status.get().kind {
@@ -1166,7 +1388,13 @@ pub fn App() -> impl IntoView {
                              {move || tp(&status.get().text)}
                          </span>
                          <span>
-                             "Quinti 1.1.3 · "
+                             <Show when=move || matches!(update.get(), NewVersion::Newer(_))>
+                                 <button type="button" class="link-btn" on:click=move |_| about_open.set(true)>
+                                     {tv("There is a new version")}
+                                 </button>
+                                 " · "
+                             </Show>
+                             {format!("Quinti {VERSION} · ")}
                              <kbd>"Ctrl+K"</kbd>{tv(" Command Palette · ")}
                              <kbd>"?"</kbd>{tv(" Shortcuts")}
                          </span>
@@ -1177,10 +1405,14 @@ pub fn App() -> impl IntoView {
                          <div class="dropzone-overlay">
                              <div class="dropzone-card">
                                  {svg_icon(IC_UPLOAD, 42, "#e5484d")}
-                                 <h3>{tv("Drop PDFs, Word (.docx), or Images Anywhere")}</h3>
+                                 <h3>{tv("Drop PDFs, Word, Excel, PowerPoint or images anywhere")}</h3>
                                  <p>{tv("PDF and Word documents open in a new tab · PNG, JPEG, and WebP convert to PDF")}</p>
                              </div>
                          </div>
+                     </Show>
+
+                     <Show when=move || about_open.get()>
+                         <AboutModal update=update on_close=Callback::new(move |()| about_open.set(false)) />
                      </Show>
 
                      // Ctrl+K Command Palette Modal
@@ -1191,31 +1423,44 @@ pub fn App() -> impl IntoView {
                                      {svg_icon(IC_SEARCH, 16, "#94a3b8")}
                                      <input
                                          type="text"
-                                         autofocus=true
+                                         node_ref=crate::components::takes_focus()
                                          placeholder=move || lang.get().command_palette_placeholder()
                                          prop:value=move || palette_query.get()
-                                         on:input=move |ev| set_palette_query.set(event_target_value(&ev))
+                                         on:input=move |ev| {
+                                             set_palette_query.set(event_target_value(&ev));
+                                             palette_pick.set(0);
+                                         }
+                                         on:keydown=move |ev| {
+                                             let found = palette_matches(&palette_query.get_untracked());
+                                             let last = found.len().saturating_sub(1);
+                                             match ev.key().as_str() {
+                                                 "ArrowDown" => palette_pick.update(|n| *n = (*n + 1).min(last)),
+                                                 "ArrowUp" => palette_pick.update(|n| *n = n.saturating_sub(1)),
+                                                 "Enter" => {
+                                                     if let Some(item) = found.get(palette_pick.get_untracked()) {
+                                                         run_command(item.id);
+                                                     }
+                                                 }
+                                                 _ => return,
+                                             }
+                                             ev.prevent_default();
+                                         }
                                          style="flex:1;background:transparent;border:none;outline:none;color:var(--text);font-size:15px"
                                      />
                                      <kbd>"Esc"</kbd>
                                  </div>
                                  <div style="max-height:360px;overflow-y:auto;margin-top:8px;display:flex;flex-direction:column;gap:4px">
                                      {move || {
-                                         let q = palette_query.get().trim().to_lowercase();
-                                         PALETTE_ITEMS
-                                             .iter()
-                                             .filter(|item| {
-                                                 q.is_empty()
-                                                     || [item.title, item.subtitle, item.badge].iter().any(|text| {
-          text.to_lowercase().contains(&q) || t(text).to_lowercase().contains(&q)
-          })
-                                             })
-                                             .map(|item| {
+                                         palette_matches(&palette_query.get())
+                                             .into_iter()
+                                             .enumerate()
+                                             .map(|(i, item)| {
                                                  let id = item.id;
                                                  view! {
                                                      <button
                                                          type="button"
-                                                         class="tool-row"
+                                                         class=move || if palette_pick.get() == i { "tool-row active" } else { "tool-row" }
+                                                         node_ref=scrolls_into_view(i)
                                                          style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-radius:8px"
                                                          on:click=move |_| run_command(id)
                                                      >
@@ -1256,7 +1501,7 @@ pub fn App() -> impl IntoView {
                                      <div><kbd>"Ctrl+P"</kbd>{tv(" Print PDF")}</div>
                                      <div><kbd>"F11"</kbd>" / "<kbd>"Ctrl+L"</kbd>{tv(" Presentation Mode")}</div>
                                      <div><kbd>"Ctrl+0"</kbd>" / "<kbd>"1"</kbd>" / "<kbd>"2"</kbd>{tv(" Fit / 100% / Width")}</div>
-                                     <div><kbd>{tv("Pinch")}</kbd>" / "<kbd>"Ctrl+Wheel"</kbd>{tv(" Smooth Zoom")}</div>
+                                     <div><kbd>{tv("Pinch")}</kbd>" / "<kbd>{tv("Ctrl+Wheel")}</kbd>{tv(" Smooth Zoom")}</div>
                                      <div><kbd>"↑ ↓ ← →"</kbd>" / "<kbd>{tv("Space")}</kbd>{tv(" Scroll & Slides")}</div>
                                      <div><kbd>"Ctrl+Shift+±"</kbd>{tv(" Rotate CW / CCW")}</div>
                                      <div><kbd>"V"</kbd>" / "<kbd>"H"</kbd>" / "<kbd>"E"</kbd>{tv(" Select / Hand / Edit")}</div>
