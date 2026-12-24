@@ -2,7 +2,29 @@
 
 All notable changes to Quinti are documented in this file.
 
-## Unreleased
+## 1.2.0
+
+### New in 1.2.0
+- **Digital signatures** with a certificate, from a `.pfx`/`.p12` file or installed in Windows (PAdES, without time stamp), and a check of the signatures of others: whether the content changed and whether Windows trusts the issuer.
+- **Comments panel**: read, answer, edit and delete the comments of a document.
+- **Links** can be clicked, both to web addresses and to other pages.
+- **Printing** goes through the system dialog and prints the document, not the window.
+- **Create forms**: text, checkboxes, options and drop-down lists, and remove fields.
+- **Whole paragraphs** can be edited, and their text flows into new lines.
+- **Two pages** side by side, with or without a cover.
+- **Excel and PowerPoint files** open as PDF; PDF **exports to PowerPoint** with editable text.
+- **PDF/A-2b** conversion for long-term archiving, checked with veraPDF.
+- **Accessibility**: structure, title, language and picture descriptions for screen readers.
+- **OCR** reads small letters several times and keeps the reading that repeats the most.
+- **Installer** with the look of Quinti. Opening the installer of a newer version closes the app, updates it and opens it again without questions.
+- The app can look for a new version, only when asked to.
+- CLI: `comments`, `links`, `signatures`, `certificates`, `sign-digital`, `archive`, `check-accessibility`, `make-accessible`, `export-pptx`, `from-office`. MCP: eight more tools.
+
+### Fixed in 1.2.0
+- Quitting with unsaved changes no longer loses them: they are offered the next time, and saved where the original was.
+- Closing a tab with unsaved changes asks first.
+- "Save" on a converted Word file asks where to save it, instead of saving it in a temporary folder.
+- Signs such as `…`, `Œ`, `Š` or `‰` were written as `?`.
 
 ### New
 - **Find and redact** text in the whole document, in the app, CLI (`redact`) and MCP (`pdf_redact`). Only the matching letters and image pixels are removed; the rest of the line stays.

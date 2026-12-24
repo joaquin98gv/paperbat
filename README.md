@@ -15,13 +15,17 @@ Este proyecto parte de [Paperbat de TargetZero1](https://github.com/TargetZero1/
 
 | | |
 | :--- | :--- |
-| **Editar** | Cambiar, mover o borrar el texto y las imágenes del PDF, buscar y reemplazar, agregar texto, imágenes, notas, resaltados, dibujos y sellos |
+| **Editar** | Cambiar párrafos completos, mover o borrar textos e imágenes, buscar y reemplazar, agregar texto, imágenes, notas, resaltados, dibujos y sellos |
+| **Leer y comentar** | Una página, dos o como libro; enlaces que se pueden pulsar; comentarios con respuestas; impresión con el diálogo del sistema |
+| **Convertir** | Abrir Word, Excel y PowerPoint como PDF. Exportar a Excel con las tablas en celdas, Word con tablas, PowerPoint, Markdown, HTML, PNG, JPEG y texto |
+| **Firmar** | Firma digital con certificado (archivo `.pfx` o instalado en Windows), comprobar firmas de otros, firma dibujada o escrita |
+| **Formularios** | Crear campos de texto, casillas, opciones y listas; rellenarlos |
 | **Tachar** | Tapar una zona o buscar un dato y taparlo en todo el documento. El texto y los píxeles se borran del archivo, no solo se cubren |
 | **Reconocer texto (OCR)** | Vuelve buscables las páginas escaneadas, con los idiomas instalados en Windows |
-| **Exportar** | Excel con las tablas en celdas, Word con tablas, Markdown, HTML, PNG, JPEG y texto |
 | **Organizar** | Unir (conserva marcadores y formularios), dividir, ordenar, rotar, recortar, comprimir, numerar páginas |
-| **Firmar y proteger** | Firma dibujada o escrita, cifrado AES-256, quitar contraseña, limpiar metadatos |
-| **Revisar** | Comparar dos versiones, auditoría de impresión, marcadores, formularios, resumen |
+| **Proteger** | Cifrado AES-256, quitar contraseña, limpiar metadatos |
+| **Archivar y accesibilidad** | Convertir a PDF/A-2b, preparar para lectores de pantalla (estructura, título, idioma y descripción de imágenes) |
+| **Revisar** | Comparar dos versiones, auditoría de impresión, marcadores, resumen |
 
 La aplicación arranca en español y se puede cambiar a otros nueve idiomas; las partes más nuevas solo están en español e inglés.
 
@@ -30,6 +34,10 @@ La aplicación arranca en español y se puede cambiar a otros nueve idiomas; las
 - El OCR solo funciona en Windows 10 y 11, y depende de la calidad del escaneo. Los idiomas se agregan en *Configuración > Hora e idioma*.
 - "Buscar y tachar" encuentra lo que se puede leer como texto. En un documento escaneado, pasa primero el OCR; si quedan páginas sin texto, el programa lo avisa. Revisa siempre el resultado antes de compartirlo.
 - Las tablas se detectan por sus bordes o por la alineación de las columnas. Las muy irregulares pueden necesitar retoques en Excel.
+- La firma digital sigue el formato PAdES, sin sello de tiempo: la fecha es la del equipo. Firma al final, porque cualquier cambio posterior invalida la firma.
+- Excel y PowerPoint se convierten con lo esencial: texto, tablas, colores, imágenes y formas simples. Los gráficos, SmartArt y animaciones no se dibujan. Los formatos antiguos (`.doc`, `.xls`, `.ppt`) no se abren.
+- Preparar un documento para lectores de pantalla deduce títulos, párrafos, listas y tablas por su aspecto; conviene revisarlo. No declara conformidad con PDF/UA.
+- La única conexión que existe es buscar una versión nueva en GitHub, y solo si tú la pides o la activas. Más en [PRIVACIDAD](PRIVACY.md).
 
 ## Compilar
 
@@ -57,6 +65,8 @@ quinti preflight demo.pdf --json
 quinti summary demo.pdf --max-points 5
 quinti export-docx demo.pdf -o demo.docx
 quinti export-xlsx demo.pdf -o demo.xlsx
+quinti export-pptx demo.pdf -o demo.pptx
+quinti from-office libro.xlsx -o libro.pdf
 quinti export-md demo.pdf -o demo.md
 quinti export-html demo.pdf -o demo.html
 quinti to-images demo.pdf -o ./pages --dpi 150
@@ -76,6 +86,12 @@ quinti protect demo.pdf -p secret -o locked.pdf
 quinti unlock locked.pdf -p secret -o unlocked.pdf
 quinti ocr escaneado.pdf -o con-texto.pdf --lang es
 quinti redact demo.pdf --text "dato privado" -o tapado.pdf
+quinti signatures firmado.pdf
+quinti sign-digital demo.pdf --certificate mio.pfx -o firmado.pdf   # contraseña en QUINTI_CERT_PASSWORD
+quinti comments demo.pdf
+quinti archive demo.pdf -o archivo.pdf
+quinti check-accessibility demo.pdf
+quinti make-accessible demo.pdf --title "Informe" --lang es -o accesible.pdf
 quinti sanitize demo.pdf -o clean.pdf
 quinti compare v1.pdf v2.pdf --page 1 --diff-output d.png
 quinti bookmarks demo.pdf --json
@@ -88,7 +104,7 @@ quinti mcp
 
 ## Agentes de IA (MCP)
 
-`quinti mcp` expone 25 herramientas por entrada y salida estándar, sin abrir puertos. Se puede limitar a ciertas carpetas:
+`quinti mcp` expone 33 herramientas por entrada y salida estándar, sin abrir puertos. Se puede limitar a ciertas carpetas:
 
 ```sh
 claude mcp add --scope user quinti -- /ruta/quinti.exe mcp --read-root /ruta/pdfs --write-root /ruta/pdfs/salida
