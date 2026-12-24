@@ -69,7 +69,7 @@ pub(crate) fn write_atomic(
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| std::path::Path::new("."));
     let seq = ATOMIC_SAVE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let tmp = parent.join(format!(".paperbat-write-{}-{seq}.tmp", std::process::id()));
+    let tmp = parent.join(format!(".quinti-write-{}-{seq}.tmp", std::process::id()));
 
     let write_res = (|| -> Result<()> {
         let mut file = std::fs::File::create(&tmp)?;

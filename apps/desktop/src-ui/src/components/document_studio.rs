@@ -329,11 +329,11 @@ pub fn DocumentStudio(
     let (presentation_mode, set_presentation_mode) = signal(false);
 
     // Resizable left & right drawer widths (persisted in localStorage, double-click handle to reset)
-    let init_left_w = tauri_api::storage_get("paperbat.studio.left_w")
+    let init_left_w = tauri_api::storage_get("quinti.studio.left_w")
         .and_then(|s| s.parse::<f32>().ok())
         .map(|v| v.clamp(180.0, 480.0))
         .unwrap_or(252.0);
-    let init_right_w = tauri_api::storage_get("paperbat.studio.right_w")
+    let init_right_w = tauri_api::storage_get("quinti.studio.right_w")
         .and_then(|s| s.parse::<f32>().ok())
         .map(|v| v.clamp(220.0, 680.0))
         .unwrap_or(288.0);
@@ -389,7 +389,7 @@ pub fn DocumentStudio(
         width: 0.28,
         height: 0.09,
     });
-    let (text_draft, set_text_draft) = signal(t("Reviewed by Paperbat").to_string());
+    let (text_draft, set_text_draft) = signal(t("Reviewed by Quinti").to_string());
     let (text_size, set_text_size) = signal::<f32>(14.0);
     let (text_pos, set_text_pos) = signal(NormPoint { x: 0.12, y: 0.15 });
     let (redact_query, set_redact_query) = signal(String::new());
@@ -1906,7 +1906,7 @@ pub fn DocumentStudio(
                             tauri_api::add_sticky_note(
                                 &path,
                                 page,
-                                t("Paperbat User"),
+                                t("Quinti User"),
                                 &comment,
                                 npos.x,
                                 npos.y,
@@ -2862,7 +2862,7 @@ pub fn DocumentStudio(
                         title=tv("Drag to resize sidebar · Double-click to reset")
                         on:dblclick=move |_| {
                             set_left_drawer_w.set(252.0);
-                            tauri_api::storage_set("paperbat.studio.left_w", "252");
+                            tauri_api::storage_set("quinti.studio.left_w", "252");
                         }
                         on:pointerdown=move |ev: leptos::ev::PointerEvent| {
                             ev.prevent_default();
@@ -2885,7 +2885,7 @@ pub fn DocumentStudio(
                             if resizing_left.get_untracked() {
                                 set_resizing_left.set(false);
                                 resize_anchor.set_value(None);
-                                tauri_api::storage_set("paperbat.studio.left_w", &(left_drawer_w.get_untracked().round() as i32).to_string());
+                                tauri_api::storage_set("quinti.studio.left_w", &(left_drawer_w.get_untracked().round() as i32).to_string());
                             }
                         }
                         on:pointercancel=move |_| {
@@ -3722,7 +3722,7 @@ pub fn DocumentStudio(
                         title=tv("Drag to resize panel · Double-click to reset")
                         on:dblclick=move |_| {
                             set_right_drawer_w.set(288.0);
-                            tauri_api::storage_set("paperbat.studio.right_w", "288");
+                            tauri_api::storage_set("quinti.studio.right_w", "288");
                         }
                         on:pointerdown=move |ev: leptos::ev::PointerEvent| {
                             ev.prevent_default();
@@ -3745,7 +3745,7 @@ pub fn DocumentStudio(
                             if resizing_right.get_untracked() {
                                 set_resizing_right.set(false);
                                 resize_anchor.set_value(None);
-                                tauri_api::storage_set("paperbat.studio.right_w", &(right_drawer_w.get_untracked().round() as i32).to_string());
+                                tauri_api::storage_set("quinti.studio.right_w", &(right_drawer_w.get_untracked().round() as i32).to_string());
                             }
                         }
                         on:pointercancel=move |_| {

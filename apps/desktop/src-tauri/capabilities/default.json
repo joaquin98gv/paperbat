@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default desktop capabilities for Paperbat",
+  "description": "Default desktop capabilities for Quinti",
   "windows": ["main"],
   "permissions": [
     "core:default",

@@ -61,7 +61,7 @@ fn cmd_get_startup_files(state: tauri::State<'_, StartupFiles>) -> Vec<String> {
 }
 
 fn session_temp_dir() -> PathBuf {
-    std::env::temp_dir().join(format!("paperbat-session-{}", std::process::id()))
+    std::env::temp_dir().join(format!("quinti-session-{}", std::process::id()))
 }
 
 fn cleanup_session_temp() {
@@ -174,7 +174,7 @@ async fn cmd_copy_file(from: String, to: String) -> Result<(), String> {
             .parent()
             .ok_or_else(|| "Destination path has no parent directory".to_string())?;
         let tmp = parent.join(format!(
-            ".paperbat-save-{}-{}.tmp",
+            ".quinti-save-{}-{}.tmp",
             std::process::id(),
             TEMP_SEQ.fetch_add(1, Ordering::Relaxed)
         ));
@@ -569,7 +569,7 @@ async fn cmd_create_template_pdf(kind: TemplateKind) -> Result<String, String> {
             TemplateKind::MeetingNotes => "meeting-notes",
             TemplateKind::Flyer => "flyer",
         };
-        let out = std::env::temp_dir().join(format!("paperbat-template-{slug}.pdf"));
+        let out = std::env::temp_dir().join(format!("quinti-template-{slug}.pdf"));
         create_template_pdf(kind, &out)?;
         Ok::<_, pdf_core::PdfError>(out.to_string_lossy().to_string())
     })
@@ -930,7 +930,7 @@ async fn cmd_docx_to_pdf(input: String, output: String) -> Result<u32, String> {
 #[tauri::command]
 async fn cmd_create_sample_pdf() -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let out = std::env::temp_dir().join("paperbat-sample-document.pdf");
+        let out = std::env::temp_dir().join("quinti-sample-document.pdf");
         create_sample_pdf(&out, 4)?;
         Ok::<_, pdf_core::PdfError>(out.to_string_lossy().to_string())
     })
@@ -954,7 +954,7 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            let show_item = MenuItem::with_id(app, "show", "Abrir Paperbat", true, None::<&str>)?;
+            let show_item = MenuItem::with_id(app, "show", "Abrir Quinti", true, None::<&str>)?;
             let open_item = MenuItem::with_id(app, "open_pdf", "Abrir PDF…", true, None::<&str>)?;
             let combine_item =
                 MenuItem::with_id(app, "combine_pdfs", "Unir PDF…", true, None::<&str>)?;
@@ -976,7 +976,7 @@ pub fn run() {
             )?;
 
             let mut tray_builder = TrayIconBuilder::new()
-                .tooltip("Paperbat")
+                .tooltip("Quinti")
                 .menu(&tray_menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id().as_ref() {
@@ -1024,8 +1024,8 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // Keep Paperbat lingering cleanly in the Windows System Tray for instant reopen
-            // (User can fully exit via Tray -> Quit Paperbat or Ctrl+Q)
+            // Keep Quinti lingering cleanly in the Windows System Tray for instant reopen
+            // (User can fully exit via Tray -> Quit Quinti or Ctrl+Q)
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let _ = window.hide();
@@ -1086,5 +1086,5 @@ pub fn run() {
             cmd_create_sample_pdf,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Paperbat desktop application");
+        .expect("error while running Quinti desktop application");
 }

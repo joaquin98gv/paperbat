@@ -18,7 +18,7 @@ use std::io::{Cursor, Read};
 use std::path::PathBuf;
 
 fn temp_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("paperbat_test_{name}_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("quinti_test_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -266,7 +266,7 @@ fn end_to_end_pdf_pipeline() {
     add_header_footer_bates(
         &cropped,
         &HeaderFooterConfig {
-            header_text: Some("PAPERBAT CONFIDENTIAL".into()),
+            header_text: Some("QUINTI CONFIDENTIAL".into()),
             footer_text: Some("Internal Review".into()),
             include_page_numbers: true,
             bates_prefix: Some("PB-".into()),
@@ -719,7 +719,7 @@ fn v1_exporters_and_pro_tools() {
     update_metadata(
         &filled_pdf,
         Some("Q4 Executive Deck"),
-        Some("Paperbat QA"),
+        Some("Quinti QA"),
         Some("Board Review"),
         Some("quarterly,slides,offline"),
         &meta_pdf,
@@ -727,7 +727,7 @@ fn v1_exporters_and_pro_tools() {
     .unwrap();
     let meta_info = inspect_pdf(&meta_pdf).unwrap();
     assert_eq!(meta_info.title.as_deref(), Some("Q4 Executive Deck"));
-    assert_eq!(meta_info.author.as_deref(), Some("Paperbat QA"));
+    assert_eq!(meta_info.author.as_deref(), Some("Quinti QA"));
     assert_eq!(meta_info.subject.as_deref(), Some("Board Review"));
 
     // Verify TRUE content-stream redaction permanently strips underlying sensitive text

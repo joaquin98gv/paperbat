@@ -2860,31 +2860,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "paperbat-cli"
-version = "1.1.3"
-dependencies = [
- "base64 0.23.1",
- "clap",
- "pdf-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "paperbat-desktop"
-version = "1.1.3"
-dependencies = [
- "base64 0.23.1",
- "pdf-core",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-single-instance",
-]
-
-[[package]]
 name = "parking"
 version = "2.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3184,6 +3159,31 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "quinti-cli"
+version = "1.1.3"
+dependencies = [
+ "base64 0.23.1",
+ "clap",
+ "pdf-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "quinti-desktop"
+version = "1.1.3"
+dependencies = [
+ "base64 0.23.1",
+ "pdf-core",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-single-instance",
 ]
 
 [[package]]

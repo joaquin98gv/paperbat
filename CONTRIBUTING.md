@@ -1,6 +1,6 @@
-# Contributing to Paperbat
+# Contributing to Quinti
 
-Thanks for helping make Paperbat a faster, cleaner, 100% offline PDF tool!
+Thanks for helping make Quinti a faster, cleaner, 100% offline PDF tool!
 
 ## Prerequisites
 
@@ -11,10 +11,10 @@ Thanks for helping make Paperbat a faster, cleaner, 100% offline PDF tool!
 ## Workspace Layout
 
 - `crates/pdf-core` — Shared pure-Rust PDF engine (**must keep `#![forbid(unsafe_code)]`**)
-- `apps/cli` — `paperbat` CLI & stdio JSON-RPC 2.0 MCP server (`#![forbid(unsafe_code)]`)
+- `apps/cli` — `quinti` CLI & stdio JSON-RPC 2.0 MCP server (`#![forbid(unsafe_code)]`)
 - `apps/desktop/src-ui` — Pure-Rust Leptos WASM desktop UI (`#![forbid(unsafe_code)]`)
 - `apps/desktop/src-tauri` — Tauri 2.0 native OS shell & System Tray (`#![forbid(unsafe_code)]`)
-- `docs/` — Reproducible benchmark script (`bench.ps1`), chart generator (`speed_chart.py`), and Playwright UI screenshot harness (`capture_screenshots.py`)
+- `docs/` — Reproducible benchmark script (`bench.ps1`) and Playwright UI screenshot harness (`capture_screenshots.py`)
 
 ## Before Opening a Pull Request
 
@@ -22,8 +22,8 @@ Run all checks locally:
 
 ```sh
 cargo fmt --all -- --check
-cargo clippy -p pdf-core -p paperbat-cli --all-targets -- -D warnings
-cargo test -p pdf-core -p paperbat-cli
+cargo clippy -p pdf-core -p quinti-cli --all-targets -- -D warnings
+cargo test -p pdf-core -p quinti-cli
 
 cd apps/desktop/src-ui
 cargo check --target wasm32-unknown-unknown

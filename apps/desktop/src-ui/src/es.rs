@@ -143,7 +143,7 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Combine PDFs…", "Unir PDF…"),
     ("Command Palette (Ctrl+K)", "Buscar comandos (Ctrl+K)"),
     ("Keyboard Shortcuts (?)", "Atajos de teclado (?)"),
-    ("Quit Paperbat", "Salir"),
+    ("Quit Quinti", "Salir"),
     ("Home", "Inicio"),
     ("Unsaved edits", "Cambios sin guardar"),
     ("Close tab (Ctrl+W)", "Cerrar pestaña (Ctrl+W)"),
@@ -386,7 +386,7 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("CONFIDENTIAL", "CONFIDENCIAL"),
     ("DRAFT", "BORRADOR"),
     ("PAID", "PAGADO"),
-    ("Reviewed by Paperbat", "Revisado"),
+    ("Reviewed by Quinti", "Revisado"),
     (
         "Please double-check this section.",
         "Por favor, revisar esta parte.",
@@ -402,7 +402,7 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Edited text directly inside PDF", "Se cambió el texto"),
     ("No signature created yet.", "Todavía no creaste una firma."),
     ("No image selected.", "No elegiste una imagen."),
-    ("Paperbat User", "Usuario"),
+    ("Quinti User", "Usuario"),
     (
         "Sanitized hidden metadata",
         "Se limpiaron los metadatos ocultos",
@@ -717,7 +717,7 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Haz clic en la estrella de un documento reciente para tenerlo siempre a mano.",
     ),
     (
-        "Open a local PDF with Ctrl+O, drag and drop files onto Paperbat, or try our built-in sample PDF.",
+        "Open a local PDF with Ctrl+O, drag and drop files onto Quinti, or try our built-in sample PDF.",
         "Abre un PDF con Ctrl+O, arrastra archivos a la ventana o prueba con el PDF de ejemplo.",
     ),
     ("Try Sample PDF", "Probar con el ejemplo"),

@@ -1,13 +1,13 @@
 <#
 .SYNOPSIS
-  Reproducible benchmark suite for Paperbat CLI (Windows x64 --release).
+  Reproducible benchmark suite for Quinti CLI (Windows x64 --release).
 .DESCRIPTION
   Generates a fresh 10-page sample PDF in a temporary directory, warms the OS file
   cache once, then measures the median wall-clock latency across 3 runs for each
   pure-Rust PDF operation.
 .EXAMPLE
   .\docs\bench.ps1
-  .\docs\bench.ps1 -Bin .\target\release\paperbat.exe
+  .\docs\bench.ps1 -Bin .\target\release\quinti.exe
 #>
 param(
     [string]$Bin = ""
@@ -17,8 +17,8 @@ $ErrorActionPreference = "Stop"
 
 if (-not $Bin) {
     $candidates = @(
-        (Join-Path $PSScriptRoot "..\release\paperbat-cli.exe"),
-        (Join-Path $PSScriptRoot "..\target\release\paperbat.exe")
+        (Join-Path $PSScriptRoot "..\release\quinti-cli.exe"),
+        (Join-Path $PSScriptRoot "..\target\release\quinti.exe")
     )
     foreach ($c in $candidates) {
         if (Test-Path $c) { $Bin = (Resolve-Path $c).Path; break }
@@ -26,10 +26,10 @@ if (-not $Bin) {
 }
 
 if (-not $Bin -or -not (Test-Path $Bin)) {
-    throw "Could not find paperbat binary. Build with 'cargo build --release -p paperbat-cli' or pass -Bin <path>."
+    throw "Could not find quinti binary. Build with 'cargo build --release -p quinti-cli' or pass -Bin <path>."
 }
 
-$tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("paperbat-bench-" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
+$tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("quinti-bench-" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
 New-Item -ItemType Directory -Path $tmp | Out-Null
 
 try {
@@ -95,7 +95,7 @@ try {
         })
     )
 
-    Write-Output "Paperbat CLI Benchmark (median of 3 runs, Windows x64 --release)"
+    Write-Output "Quinti CLI Benchmark (median of 3 runs, Windows x64 --release)"
     Write-Output "Binary: $Bin ($([math]::Round((Get-Item $Bin).Length / 1MB, 2)) MB)"
     Write-Output ""
     $results | Format-Table -AutoSize

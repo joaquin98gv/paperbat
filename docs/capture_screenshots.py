@@ -1,15 +1,15 @@
-"""Captures real high-DPI screenshots of the Paperbat Desktop Studio UI.
+"""Captures real high-DPI screenshots of the Quinti Desktop Studio UI.
 
     python docs/capture_screenshots.py
 
 Uses the compiled `apps/desktop/dist/` frontend and real pure-Rust `hayro` PDF renders
-produced by `release/paperbat-cli.exe` (zero mocked UI — 100% real Paperbat React + CSS).
+produced by `release/quinti-cli.exe` (zero mocked UI — 100% real Quinti React + CSS).
 
 Outputs (in docs/images/):
-  - paperbat-home.png
-  - paperbat-studio.png
-  - paperbat-organize.png
-  - paperbat-alltools-light.png
+  - quinti-home.png
+  - quinti-studio.png
+  - quinti-organize.png
+  - quinti-alltools-light.png
 
 Requires: playwright (`pip install playwright`) + Chrome or Edge installed.
 """
@@ -32,9 +32,9 @@ ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
 DIST_DIR = os.path.join(ROOT, "apps", "desktop", "dist")
 OUT_DIR = os.path.join(ROOT, "docs", "images")
 CLI_CANDIDATES = [
-    os.path.join(ROOT, "release", "paperbat-cli.exe"),
-    os.path.join(ROOT, "target", "release", "paperbat.exe"),
-    os.path.join(ROOT, "target", "release", "paperbat"),
+    os.path.join(ROOT, "release", "quinti-cli.exe"),
+    os.path.join(ROOT, "target", "release", "quinti.exe"),
+    os.path.join(ROOT, "target", "release", "quinti"),
 ]
 
 
@@ -42,7 +42,7 @@ def find_cli():
     for p in CLI_CANDIDATES:
         if os.path.exists(p):
             return p
-    raise FileNotFoundError("Could not find paperbat CLI binary. Build with cargo build --release -p paperbat-cli.")
+    raise FileNotFoundError("Could not find quinti CLI binary. Build with cargo build --release -p quinti-cli.")
 
 
 def find_browser():
@@ -163,8 +163,8 @@ def build_tauri_shim(payload):
     }}
   ];
   try {{
-    if (!localStorage.getItem("paperbat.recent.v1")) {{
-      localStorage.setItem("paperbat.recent.v1", JSON.stringify(recentFiles));
+    if (!localStorage.getItem("quinti.recent.v1")) {{
+      localStorage.setItem("quinti.recent.v1", JSON.stringify(recentFiles));
     }}
   }} catch (_) {{}}
 
@@ -224,7 +224,7 @@ def main():
     os.makedirs(OUT_DIR, exist_ok=True)
     cli_bin = find_cli()
     browser_exe = find_browser()
-    tmp_dir = tempfile.mkdtemp(prefix="paperbat-shots-")
+    tmp_dir = tempfile.mkdtemp(prefix="quinti-shots-")
 
     try:
         payload = generate_real_pdf_payload(cli_bin, tmp_dir)
@@ -248,7 +248,7 @@ def main():
             page.wait_for_timeout(700)
 
             # 1. Home Dashboard (Dark Studio)
-            home_out = os.path.join(OUT_DIR, "paperbat-home.png")
+            home_out = os.path.join(OUT_DIR, "quinti-home.png")
             page.screenshot(path=home_out)
             print("Saved", home_out, file=sys.stderr)
 
@@ -261,7 +261,7 @@ def main():
             if pf_btn.count() > 0:
                 pf_btn.click()
                 page.wait_for_timeout(500)
-            studio_out = os.path.join(OUT_DIR, "paperbat-studio.png")
+            studio_out = os.path.join(OUT_DIR, "quinti-studio.png")
             page.screenshot(path=studio_out)
             print("Saved", studio_out, file=sys.stderr)
 
@@ -274,7 +274,7 @@ def main():
                 cards.nth(0).click()
                 cards.nth(2).click()
                 page.wait_for_timeout(300)
-            org_out = os.path.join(OUT_DIR, "paperbat-organize.png")
+            org_out = os.path.join(OUT_DIR, "quinti-organize.png")
             page.screenshot(path=org_out)
             print("Saved", org_out, file=sys.stderr)
 
@@ -291,7 +291,7 @@ def main():
             page.wait_for_timeout(250)
             page.locator("button:has-text('All tools')").first.click()
             page.wait_for_timeout(600)
-            light_out = os.path.join(OUT_DIR, "paperbat-alltools-light.png")
+            light_out = os.path.join(OUT_DIR, "quinti-alltools-light.png")
             page.screenshot(path=light_out)
             print("Saved", light_out, file=sys.stderr)
 

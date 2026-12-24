@@ -1,11 +1,13 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/wordmark-light.png">
-    <img src="docs/wordmark.png" alt="Paperbat, estudio de PDF sin internet" width="720">
+    <img src="docs/wordmark.png" alt="Quinti, estudio de PDF sin internet" width="720">
   </picture>
 </p>
 
 Editor de PDF para escritorio, línea de comandos y agentes de IA (MCP), escrito en Rust. Los documentos se procesan en tu equipo: no hay cuentas, servidores ni telemetría.
+
+El nombre viene de *q'inti*, colibrí en quechua.
 
 Este proyecto parte de [Paperbat de TargetZero1](https://github.com/TargetZero1/paperbat) (MIT) y sigue su propio camino. Los cambios están en el [CHANGELOG](CHANGELOG.md).
 
@@ -34,9 +36,9 @@ La aplicación arranca en español y se puede cambiar a otros nueve idiomas; las
 Necesitas Rust 1.92 o posterior. No hace falta Node.js.
 
 ```sh
-git clone https://github.com/joaquin98gv/paperbat.git
-cd paperbat
-cargo build --release -p paperbat-cli      # línea de comandos y servidor MCP
+git clone https://github.com/joaquin98gv/quinti.git
+cd quinti
+cargo build --release -p quinti-cli      # línea de comandos y servidor MCP
 
 rustup target add wasm32-unknown-unknown
 cargo install trunk tauri-cli
@@ -47,49 +49,49 @@ cargo tauri build                          # aplicación e instaladores
 ## Línea de comandos
 
 ```sh
-paperbat sample -o demo.pdf --pages 10
-paperbat inspect demo.pdf --json
-paperbat text demo.pdf --pages "1-3, 5"
-paperbat search demo.pdf "invoice"
-paperbat preflight demo.pdf --json
-paperbat summary demo.pdf --max-points 5
-paperbat export-docx demo.pdf -o demo.docx
-paperbat export-xlsx demo.pdf -o demo.xlsx
-paperbat export-md demo.pdf -o demo.md
-paperbat export-html demo.pdf -o demo.html
-paperbat to-images demo.pdf -o ./pages --dpi 150
-paperbat from-images -o album.pdf a.png b.jpg
-paperbat merge -o combined.pdf a.pdf b.pdf
-paperbat split demo.pdf --pages "1-2, 5" -o subset.pdf
-paperbat burst demo.pdf --pages-per-chunk 2 -o ./chunks
-paperbat rotate demo.pdf --degrees 90 -o rotated.pdf
-paperbat compress heavy.pdf -o small.pdf --preset balanced
-paperbat crop demo.pdf --top 0.05 --bottom 0.05 -o c.pdf
-paperbat bates demo.pdf --prefix "EXH-" --page-numbers -o b.pdf
-paperbat watermark demo.pdf -t "CONFIDENTIAL" -o wm.pdf
-paperbat sign demo.pdf --signature sig.png -o signed.pdf
-paperbat insert-blank demo.pdf --after 1 -o plus.pdf
-paperbat insert-image demo.pdf --image logo.png -o img.pdf
-paperbat protect demo.pdf -p secret -o locked.pdf
-paperbat unlock locked.pdf -p secret -o unlocked.pdf
-paperbat ocr escaneado.pdf -o con-texto.pdf --lang es
-paperbat redact demo.pdf --text "dato privado" -o tapado.pdf
-paperbat sanitize demo.pdf -o clean.pdf
-paperbat compare v1.pdf v2.pdf --page 1 --diff-output d.png
-paperbat bookmarks demo.pdf --json
-paperbat forms demo.pdf --json
-paperbat fill-forms form.pdf --field Name=Alice -o out.pdf
-paperbat mcp
+quinti sample -o demo.pdf --pages 10
+quinti inspect demo.pdf --json
+quinti text demo.pdf --pages "1-3, 5"
+quinti search demo.pdf "invoice"
+quinti preflight demo.pdf --json
+quinti summary demo.pdf --max-points 5
+quinti export-docx demo.pdf -o demo.docx
+quinti export-xlsx demo.pdf -o demo.xlsx
+quinti export-md demo.pdf -o demo.md
+quinti export-html demo.pdf -o demo.html
+quinti to-images demo.pdf -o ./pages --dpi 150
+quinti from-images -o album.pdf a.png b.jpg
+quinti merge -o combined.pdf a.pdf b.pdf
+quinti split demo.pdf --pages "1-2, 5" -o subset.pdf
+quinti burst demo.pdf --pages-per-chunk 2 -o ./chunks
+quinti rotate demo.pdf --degrees 90 -o rotated.pdf
+quinti compress heavy.pdf -o small.pdf --preset balanced
+quinti crop demo.pdf --top 0.05 --bottom 0.05 -o c.pdf
+quinti bates demo.pdf --prefix "EXH-" --page-numbers -o b.pdf
+quinti watermark demo.pdf -t "CONFIDENTIAL" -o wm.pdf
+quinti sign demo.pdf --signature sig.png -o signed.pdf
+quinti insert-blank demo.pdf --after 1 -o plus.pdf
+quinti insert-image demo.pdf --image logo.png -o img.pdf
+quinti protect demo.pdf -p secret -o locked.pdf
+quinti unlock locked.pdf -p secret -o unlocked.pdf
+quinti ocr escaneado.pdf -o con-texto.pdf --lang es
+quinti redact demo.pdf --text "dato privado" -o tapado.pdf
+quinti sanitize demo.pdf -o clean.pdf
+quinti compare v1.pdf v2.pdf --page 1 --diff-output d.png
+quinti bookmarks demo.pdf --json
+quinti forms demo.pdf --json
+quinti fill-forms form.pdf --field Name=Alice -o out.pdf
+quinti mcp
 ```
 
-`paperbat --help` muestra todos los comandos, y `paperbat <comando> --help` sus opciones.
+`quinti --help` muestra todos los comandos, y `quinti <comando> --help` sus opciones.
 
 ## Agentes de IA (MCP)
 
-`paperbat mcp` expone 25 herramientas por entrada y salida estándar, sin abrir puertos. Se puede limitar a ciertas carpetas:
+`quinti mcp` expone 25 herramientas por entrada y salida estándar, sin abrir puertos. Se puede limitar a ciertas carpetas:
 
 ```sh
-claude mcp add --scope user paperbat -- /ruta/paperbat.exe mcp --read-root /ruta/pdfs --write-root /ruta/pdfs/salida
+claude mcp add --scope user quinti -- /ruta/quinti.exe mcp --read-root /ruta/pdfs --write-root /ruta/pdfs/salida
 ```
 
 | Opción | Para qué sirve |
@@ -108,7 +110,7 @@ apps/desktop/src-ui/      interfaz (Leptos, WebAssembly)
 apps/desktop/src-tauri/   aplicación de escritorio (Tauri 2)
 ```
 
-Antes de proponer un cambio, corre `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` y `cargo test -p pdf-core -p paperbat-cli`. Más detalles en [CONTRIBUTING](CONTRIBUTING.md) y [SECURITY](SECURITY.md).
+Antes de proponer un cambio, corre `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` y `cargo test -p pdf-core -p quinti-cli`. Más detalles en [CONTRIBUTING](CONTRIBUTING.md) y [SECURITY](SECURITY.md).
 
 ## Licencia
 

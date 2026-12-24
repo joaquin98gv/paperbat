@@ -1,4 +1,4 @@
-"""Generates Paperbat's README & GitHub brand graphics from real docs/bench.ps1 measurements.
+"""Generates Quinti's README & GitHub brand graphics from real docs/bench.ps1 measurements.
 
     python docs/speed_chart.py
 
@@ -20,13 +20,13 @@ ICON_PATH = os.path.normpath(
     os.path.join(DIR, "..", "apps", "desktop", "src-tauri", "icons", "icon.png")
 )
 
-# Palette aligned with GitHub dark canvas + Paperbat coral-crimson accent
+# Palette aligned with GitHub dark canvas + Quinti coral-crimson accent
 BG_DARK = (13, 17, 23)
 CARD_DARK = (22, 27, 34)
 BORDER_DARK = (48, 54, 61)
 FG_DARK = (240, 243, 246)
 MUTED_DARK = (139, 148, 158)
-ACCENT = (229, 72, 77)       # Paperbat crimson
+ACCENT = (229, 72, 77)       # Quinti crimson
 ACCENT_SOFT = (244, 108, 86) # Coral glow
 RUST_BAR = (224, 90, 58)
 TEAL_BAR = (56, 189, 248)
@@ -108,7 +108,7 @@ def build_wordmark(path, dark=True):
 
     title_font = font_bold(90)
     sub_font = font_semi(20)
-    title_text = "Paperbat"
+    title_text = "Quinti"
     sub_text = "PURE-RUST OFFLINE PDF STUDIO  ·  CLI  ·  22-TOOL MCP"
 
     title_w = d.textlength(title_text, font=title_font)
@@ -246,7 +246,7 @@ def build_social_card(path):
     pill_lbl_f = font_reg(18)
     foot_f = font_semi(20)
 
-    d.text((266, 98), "Paperbat", font=title_f, fill=FG_DARK)
+    d.text((266, 98), "Quinti", font=title_f, fill=FG_DARK)
     d.text(
         (268, 214),
         "Free, 100% offline Adobe Acrobat alternative in pure Rust.",

@@ -827,7 +827,7 @@ pub fn create_template_pdf(kind: TemplateKind, output: &Path) -> Result<()> {
     );
     let info_id = doc.add_object(dictionary! {
         "Title" => lopdf::text_string(title),
-        "Creator" => Object::string_literal("Paperbat"),
+        "Creator" => Object::string_literal("Quinti"),
     });
     let catalog_id = doc.add_object(dictionary! {
         "Type" => "Catalog",

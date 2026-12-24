@@ -19,9 +19,9 @@ use std::process::ExitCode;
 
 #[derive(Parser)]
 #[command(
-    name = "paperbat",
+    name = "quinti",
     version,
-    about = "Paperbat — Free, fast, 100% offline Adobe Acrobat alternative & MCP server in pure Rust"
+    about = "Quinti — Free, fast, 100% offline Adobe Acrobat alternative & MCP server in pure Rust"
 )]
 struct Cli {
     #[command(subcommand)]

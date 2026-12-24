@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to Paperbat are documented in this file.
+All notable changes to Quinti are documented in this file.
 
 ## Unreleased
 
@@ -10,7 +10,7 @@ All notable changes to Paperbat are documented in this file.
 - **Excel export** with tables as cells and numbers (`export-xlsx`, `pdf_export_xlsx`); Word export now keeps tables.
 - Merging keeps bookmarks and form fields.
 - The app, templates and sample document are in Spanish by default.
-- New logo and icons. Stamps no longer carry the product name.
+- The project is now called **Quinti** (from *q'inti*, hummingbird in Quechua), with a new logo. The command is `quinti`. Stamps no longer carry the product name.
 - Page numbers read "Página N de M"; the text can be changed with `page_label`.
 
 ### App fixes

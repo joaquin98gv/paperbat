@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Paperbat",
+  "productName": "Quinti",
   "version": "1.1.3",
-  "identifier": "dev.paperbat.pdf",
+  "identifier": "io.github.joaquin98gv.quinti",
   "build": {
     "beforeDevCommand": "trunk serve --config src-ui/Trunk.toml",
     "devUrl": "http://127.0.0.1:1420",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "Paperbat — Estudio de PDF sin internet",
+        "title": "Quinti — Estudio de PDF sin internet",
         "width": 1320,
         "height": 860,
         "minWidth": 900,

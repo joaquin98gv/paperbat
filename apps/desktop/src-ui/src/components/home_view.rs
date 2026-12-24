@@ -191,7 +191,7 @@ pub fn HomeView(
     let (search, set_search) = signal(String::new());
     let (view_mode, set_view_mode) = signal(ViewMode::List);
 
-    let init_sidebar_w = tauri_api::storage_get("paperbat.home.sidebar_w")
+    let init_sidebar_w = tauri_api::storage_get("quinti.home.sidebar_w")
         .and_then(|s| s.parse::<f32>().ok())
         .map(|v| v.clamp(170.0, 360.0))
         .unwrap_or(232.0);
@@ -232,10 +232,10 @@ pub fn HomeView(
                 <div class="brand-row">
                     <img
                         src="/logo.png"
-                        alt="Paperbat"
+                        alt="Quinti"
                         style="width:28px;height:28px;border-radius:7px;display:block"
                     />
-                    <span>"Paperbat"</span>
+                    <span>"Quinti"</span>
                 </div>
 
                 <div class="search-box">
@@ -348,7 +348,7 @@ pub fn HomeView(
                 title=tv("Drag to resize sidebar · Double-click to reset")
                 on:dblclick=move |_| {
                     set_sidebar_w.set(232.0);
-                    tauri_api::storage_set("paperbat.home.sidebar_w", "232");
+                    tauri_api::storage_set("quinti.home.sidebar_w", "232");
                 }
                 on:pointerdown=move |ev: leptos::ev::PointerEvent| {
                     ev.prevent_default();
@@ -371,7 +371,7 @@ pub fn HomeView(
                     if resizing_sidebar.get_untracked() {
                         set_resizing_sidebar.set(false);
                         resize_anchor.set_value(None);
-                        tauri_api::storage_set("paperbat.home.sidebar_w", &(sidebar_w.get_untracked().round() as i32).to_string());
+                        tauri_api::storage_set("quinti.home.sidebar_w", &(sidebar_w.get_untracked().round() as i32).to_string());
                     }
                 }
                 on:pointercancel=move |_| {
@@ -633,7 +633,7 @@ pub fn HomeView(
                                 let subtitle = if is_starred_tab {
                                     t("Click the star icon on any recent document to pin it here for instant access.")
                                 } else {
-                                    t("Open a local PDF with Ctrl+O, drag and drop files onto Paperbat, or try our built-in sample PDF.")
+                                    t("Open a local PDF with Ctrl+O, drag and drop files onto Quinti, or try our built-in sample PDF.")
                                 };
                                 return view! {
                                     <div class="recent-empty-drop">

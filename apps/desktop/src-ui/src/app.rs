@@ -13,10 +13,10 @@ use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 
-const RECENT_STORAGE_KEY: &str = "paperbat.recent.v1";
-const THEME_STORAGE_KEY: &str = "paperbat.theme.v1";
-const LANG_STORAGE_KEY: &str = "paperbat.lang.v1";
-const SESSION_STORAGE_KEY: &str = "paperbat.session.v1";
+const RECENT_STORAGE_KEY: &str = "quinti.recent.v1";
+const THEME_STORAGE_KEY: &str = "quinti.theme.v1";
+const LANG_STORAGE_KEY: &str = "quinti.lang.v1";
+const SESSION_STORAGE_KEY: &str = "quinti.session.v1";
 
 fn load_recents() -> Vec<RecentFileEntry> {
     storage_get(RECENT_STORAGE_KEY)
@@ -883,7 +883,7 @@ pub fn App() -> impl IntoView {
                                              set_menu_open.set(false);
                                              wasm_bindgen_futures::spawn_local(async { let _ = tauri_api::quit_app().await; });
                                          }>
-                                             {tv("Quit Paperbat")}
+                                             {tv("Quit Quinti")}
                                          </button>
                                      </div>
                                  </Show>
@@ -1166,7 +1166,7 @@ pub fn App() -> impl IntoView {
                              {move || tp(&status.get().text)}
                          </span>
                          <span>
-                             "Paperbat 1.1.3 · "
+                             "Quinti 1.1.3 · "
                              <kbd>"Ctrl+K"</kbd>{tv(" Command Palette · ")}
                              <kbd>"?"</kbd>{tv(" Shortcuts")}
                          </span>

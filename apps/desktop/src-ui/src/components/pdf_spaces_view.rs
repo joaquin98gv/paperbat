@@ -7,7 +7,7 @@ use crate::types::StatusKind;
 use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
 
-const SPACES_STORAGE_KEY: &str = "paperbat.spaces.v1";
+const SPACES_STORAGE_KEY: &str = "quinti.spaces.v1";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct SpaceFile {
@@ -346,7 +346,7 @@ pub fn PdfSpacesView(
             .collect();
 
         wasm_bindgen_futures::spawn_local(async move {
-            let Some(out) = tauri_api::pick_save_pdf("paperbat-space-combined.pdf").await else {
+            let Some(out) = tauri_api::pick_save_pdf("quinti-space-combined.pdf").await else {
                 return;
             };
             set_busy.set(true);

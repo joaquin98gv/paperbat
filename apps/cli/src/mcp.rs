@@ -264,7 +264,7 @@ pub fn serve_stdio(policy: &McpSecurityPolicy) -> io::Result<()> {
                     "protocolVersion": "2024-11-05",
                     "capabilities": { "tools": {} },
                     "serverInfo": {
-                        "name": "paperbat",
+                        "name": "quinti",
                         "version": env!("CARGO_PKG_VERSION")
                     }
                 }
@@ -1013,7 +1013,7 @@ mod tests {
 
     #[test]
     fn mcp_security_policy_blocks_escape_and_read_only_writes() {
-        let base = std::env::temp_dir().join(format!("paperbat-sec-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("quinti-sec-{}", std::process::id()));
         let allowed = base.join("allowed");
         let outside = base.join("outside");
         std::fs::create_dir_all(&allowed).unwrap();
