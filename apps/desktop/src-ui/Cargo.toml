@@ -1,6 +1,6 @@
 [package]
 name = "quinti-ui"
-version = "1.2.0"
+version = "1.2.1"
 edition = "2024"
 license = "MIT"
 description = "Quinti — 100% Pure-Rust WebAssembly (Leptos) frontend for the Tauri 2 Desktop PDF Studio"

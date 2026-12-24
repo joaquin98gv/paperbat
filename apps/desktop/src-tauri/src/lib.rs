@@ -21,6 +21,7 @@ use pdf_core::{
     reply_comment, safe_uri, sanitize_metadata, search_text, sign_pdf, split_pdf,
     stamp_signature_png, summarize_pdf, unlock_pdf, update_metadata,
 };
+use quinti_printing::{Job as PrintJob, Layout as PrintLayout, Printer, PrinterSetup, Sheet};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -284,17 +285,58 @@ async fn cmd_render_page(path: String, page: u32, scale: f32) -> Result<Rendered
     .map_err(|e| e.to_string())
 }
 
-/// The whole file, for the print view.
+async fn printing<T: Send + 'static>(
+    run: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let done = tauri::async_runtime::spawn_blocking(run).await;
+    done.map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
-async fn cmd_read_pdf(path: String) -> Result<tauri::ipc::Response, String> {
-    let bytes = tauri::async_runtime::spawn_blocking(move || std::fs::read(path))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())?;
-    if !bytes.starts_with(b"%PDF") {
-        return Err("Not a PDF file".to_string());
-    }
-    Ok(tauri::ipc::Response::new(bytes))
+async fn cmd_printers() -> Result<Vec<Printer>, String> {
+    printing(quinti_printing::printers).await
+}
+
+#[tauri::command]
+async fn cmd_printer_setup(
+    printer: String,
+    paper: Option<i16>,
+    settings: Vec<u8>,
+) -> Result<PrinterSetup, String> {
+    printing(move || quinti_printing::printer_setup(&printer, paper, &settings)).await
+}
+
+/// The window of the printer itself. `None` if it was cancelled.
+#[tauri::command]
+async fn cmd_printer_dialog(
+    window: tauri::WebviewWindow,
+    printer: String,
+    settings: Vec<u8>,
+) -> Result<Option<Vec<u8>>, String> {
+    #[cfg(windows)]
+    let owner = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+    #[cfg(not(windows))]
+    let owner = {
+        let _ = window;
+        0
+    };
+    printing(move || quinti_printing::settings_dialog(&printer, &settings, owner)).await
+}
+
+/// Size of every page in millimeters, for [`cmd_print_plan`].
+#[tauri::command]
+async fn cmd_print_sizes(path: String) -> Result<Vec<(f32, f32)>, String> {
+    printing(move || quinti_printing::page_sizes(&PathBuf::from(path))).await
+}
+
+#[tauri::command]
+fn cmd_print_plan(sizes: Vec<(f32, f32)>, layout: PrintLayout) -> Vec<Sheet> {
+    quinti_printing::plan(&sizes, &layout)
+}
+
+#[tauri::command]
+async fn cmd_print(path: String, sheets: Vec<Sheet>, job: PrintJob) -> Result<(), String> {
+    printing(move || quinti_printing::print(&PathBuf::from(path), &sheets, &job)).await
 }
 
 /// Open a link of a document in the browser or mail program.
@@ -697,20 +739,12 @@ async fn cmd_summarize_pdf(path: String, max_points: usize) -> Result<PdfSummary
 
 #[tauri::command]
 async fn cmd_create_template_pdf(kind: TemplateKind) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let slug = match kind {
-            TemplateKind::Invoice => "invoice",
-            TemplateKind::Resume => "resume",
-            TemplateKind::MeetingNotes => "meeting-notes",
-            TemplateKind::Flyer => "flyer",
-        };
-        let out = std::env::temp_dir().join(format!("quinti-template-{slug}.pdf"));
-        create_template_pdf(kind, &out)?;
-        Ok::<_, pdf_core::PdfError>(out.to_string_lossy().to_string())
+    let output = cmd_create_temp_output("template".to_string())?;
+    off_thread(move || {
+        create_template_pdf(kind, &PathBuf::from(&output))?;
+        Ok(output)
     })
     .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1137,14 +1171,12 @@ async fn cmd_sign_pdf(
 
 #[tauri::command]
 async fn cmd_create_sample_pdf() -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let out = std::env::temp_dir().join("quinti-sample-document.pdf");
-        create_sample_pdf(&out, 4)?;
-        Ok::<_, pdf_core::PdfError>(out.to_string_lossy().to_string())
+    let output = cmd_create_temp_output("sample".to_string())?;
+    off_thread(move || {
+        create_sample_pdf(&PathBuf::from(&output), 4)?;
+        Ok(output)
     })
     .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| e.to_string())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1305,7 +1337,12 @@ pub fn run() {
             cmd_list_signing_certificates,
             cmd_sign_pdf,
             cmd_create_sample_pdf,
-            cmd_read_pdf,
+            cmd_printers,
+            cmd_printer_setup,
+            cmd_printer_dialog,
+            cmd_print_sizes,
+            cmd_print_plan,
+            cmd_print,
             cmd_open_link,
             cmd_list_links,
             cmd_list_comments,

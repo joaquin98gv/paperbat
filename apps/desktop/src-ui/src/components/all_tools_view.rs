@@ -19,6 +19,11 @@ struct ToolCategory {
     tools: &'static [ToolDef],
 }
 
+/// How many tools the directory lists
+pub fn tool_count() -> usize {
+    ALL_TOOLS_CATEGORIES.iter().map(|c| c.tools.len()).sum()
+}
+
 const ALL_TOOLS_CATEGORIES: &[ToolCategory] = &[
     ToolCategory {
         id: "edit",
@@ -483,7 +488,7 @@ pub fn AllToolsView(
                         {svg_icon(IC_SEARCH, 15, "currentColor")}
                         <input
                             type="text"
-                            autofocus=true
+                            node_ref=crate::components::takes_focus()
                             prop:value=move || query.get()
                             on:input=move |ev| set_query.set(event_target_value(&ev))
                             placeholder=tv("Search tools (e.g. sign, merge, docx, redact, bates)…")

@@ -101,8 +101,8 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Genera un documento de prueba de varias páginas",
     ),
     ("Create", "Crear"),
-    ("Browse all 36 PDF tools", "Ver todas las herramientas"),
-    ("All Tools Directory (36 Tools)", "Todas las herramientas"),
+    ("Browse all PDF tools", "Ver todas las herramientas"),
+    ("All Tools Directory", "Todas las herramientas"),
     ("View", "Ver"),
     (
         "PDF Spaces (Work Across Files)",
@@ -1340,6 +1340,138 @@ pub const TEXTS: &[(&str, &str)] = &[
         "la presentación no tiene diapositivas",
     ),
     ("The PDF has no pages", "el PDF no tiene páginas"),
+    ("Print", "Imprimir"),
+    ("Print… (Ctrl+P)", "Imprimir… (Ctrl+P)"),
+    (
+        "Choose the printer, the paper and the size, and see how it comes out",
+        "Elige la impresora, el papel y el tamaño, y mira cómo sale",
+    ),
+    ("Copy", "Copiar"),
+    ("Printer", "Impresora"),
+    ("Asking the printer…", "Consultando a la impresora…"),
+    ("Copies", "Copias"),
+    ("Paper", "Papel"),
+    ("All", "Todas"),
+    ("The one on screen", "La que estoy viendo"),
+    ("Some", "Algunas"),
+    ("For example: 1-5, 8", "Por ejemplo: 1-5, 8"),
+    ("Pages to print", "Páginas para imprimir"),
+    ("Odd or even", "Impares o pares"),
+    ("Odd and even", "Impares y pares"),
+    ("Only odd pages", "Solo las impares"),
+    ("Only even pages", "Solo las pares"),
+    ("Size", "Tamaño"),
+    (
+        "Real, smaller only if it does not fit",
+        "Real, y más chico solo si no entra",
+    ),
+    (
+        "Real (100%), even if it is cut",
+        "Real (100 %), aunque se corte",
+    ),
+    ("Fill the paper", "Ocupar toda la hoja"),
+    ("Direction", "Orientación"),
+    ("Automatic", "Automática"),
+    ("Upright", "Vertical"),
+    ("Sideways", "Horizontal"),
+    ("Pages per side", "Páginas por cara"),
+    ("Color", "Color"),
+    ("Black and white", "Blanco y negro"),
+    ("Sides", "Caras"),
+    ("One side", "Una cara"),
+    ("Both, long edge", "Ambas, borde largo"),
+    ("Both, short edge", "Ambas, borde corto"),
+    (
+        "More options of the printer…",
+        "Más opciones de la impresora…",
+    ),
+    ("Sending…", "Enviando…"),
+    ("The sheets will be shown here", "Aquí se verán las hojas"),
+    (
+        "The printer cannot print outside this line",
+        "La impresora no puede imprimir fuera de esta línea",
+    ),
+    ("Previous sheet", "Hoja anterior"),
+    ("Next sheet", "Hoja siguiente"),
+    (
+        "There are no printers installed in Windows",
+        "No hay impresoras instaladas en Windows",
+    ),
+    (
+        "There are no pages to print",
+        "No hay páginas para imprimir",
+    ),
+    ("Printing needs Windows", "Para imprimir hace falta Windows"),
+    (
+        "The printer stopped unexpectedly",
+        "La impresión se detuvo de forma inesperada",
+    ),
+    ("Printing was cancelled", "Se canceló la impresión"),
+    (
+        "The printer does not answer",
+        "La impresora no responde. Revisa que esté encendida y conectada.",
+    ),
+    (
+        "Watermark text cannot be empty",
+        "Escribe el texto de la marca de agua",
+    ),
+    (
+        "Provide at least one image to convert",
+        "Elige al menos una imagen",
+    ),
+    (
+        "Provide at least one PDF file to merge",
+        "Elige al menos un PDF para unir",
+    ),
+    ("The field no longer exists", "Ese campo ya no existe"),
+    (
+        "Document is encrypted; archival or automated print pipelines may reject it.",
+        "Está protegido con contraseña: algunos servicios de archivo o impresión podrían rechazarlo.",
+    ),
+    (
+        "Missing document metadata (/Info dictionary or XMP /Metadata).",
+        "No tiene datos del documento, como el título o el autor.",
+    ),
+    (
+        "Only .docx, .xlsx and .pptx files can be converted",
+        "Solo se pueden convertir archivos .docx, .xlsx y .pptx",
+    ),
+    (
+        "Document contains minimal extractable text (possibly scanned images).",
+        "Casi no tiene texto: puede que sea un escaneo. Prueba Reconocer texto (OCR).",
+    ),
+    (
+        "Document is already password-protected; unlock it first",
+        "Ya está protegido con contraseña: quítasela primero",
+    ),
+    ("Could not decode image", "No se pudo leer la imagen"),
+    (
+        "Destination path has no parent directory",
+        "La carpeta de destino no existe",
+    ),
+    (
+        "Only .pdf files may be saved through cmd_copy_file",
+        "El archivo se tiene que guardar como .pdf",
+    ),
+    ("PDF Document", "Documento PDF"),
+    (
+        "Write the title of the document",
+        "Escribe el título del documento",
+    ),
+    (
+        "Choose the language of the document",
+        "Elige el idioma del documento",
+    ),
+    (
+        "Operation index out of bounds",
+        "Ese texto cambió; vuelve a elegirlo",
+    ),
+    (
+        "Unexpected image size",
+        "La imagen tiene un tamaño no válido",
+    ),
+    ("Ctrl+Wheel", "Ctrl+Rueda"),
+    ("Sample document", "Documento de ejemplo"),
 ];
 
 /// Texts with data: `{}` stands for each value and `{0}` for where it goes in Spanish. The values
@@ -1395,7 +1527,7 @@ pub const PATTERNS: &[(&str, &str)] = &[
         "{0} herramientas para editar, convertir, organizar y proteger PDF.",
     ),
     ("All ({})", "Todas ({0})"),
-    ("tool{} matching “{}”", " resultado{0} para “{1}”"),
+    ("tool{} matching “{}”", "resultado{0} para “{1}”"),
     (
         "No tools match “{}”",
         "Ninguna herramienta coincide con “{0}”",
@@ -1658,4 +1790,57 @@ pub const PATTERNS: &[(&str, &str)] = &[
         "Firmado por {0}. Guarda el documento para conservarlo.",
     ),
     ("Digital signature: {}", "Firma digital: {0!}"),
+    (
+        "The printer reported an error: {}",
+        "La impresora informó un error: {0}",
+    ),
+    (
+        "Sent to {}: {} sheet(s) of paper",
+        "Enviado a {0}: {1} hoja(s)",
+    ),
+    (
+        "Side {} of {} · {} sheet(s) of paper",
+        "Cara {0} de {1} · {2} hoja(s) de papel",
+    ),
+    (
+        "Real size: the page and the paper are {}.",
+        "Tamaño real: la página y la hoja son {0}.",
+    ),
+    (
+        "The page is {} and the paper is {}: it comes out at {}%.",
+        "La página es {0} y la hoja es {1}: sale al {2} %.",
+    ),
+    (
+        "Write pages from 1 to {}, such as 1-5, 8",
+        "Escribe páginas del 1 al {0}, como 1-5, 8",
+    ),
+    (
+        "{} unembedded font(s): {}",
+        "{0} fuente(s) sin incrustar: {1}",
+    ),
+    (
+        "{} low-resolution image(s) below 150 DPI print threshold.",
+        "{0} imagen(es) con poca resolución: impresas se verán borrosas.",
+    ),
+    (
+        "Windows could not use the certificate: {}",
+        "Windows no pudo usar el certificado: {0}",
+    ),
+    ("Invalid PNG base64: {}", "La imagen no es válida: {0}"),
+    (
+        "Could not parse PDF for rendering: {}",
+        "No se pudo leer el PDF: {0}",
+    ),
+    (
+        "Could not parse PDF for export: {}",
+        "No se pudo leer el PDF: {0}",
+    ),
+    (
+        "Could not decode image: {}",
+        "No se pudo leer la imagen: {0}",
+    ),
+    (
+        "Rotation must be a multiple of 90 degrees, got {}",
+        "Solo se puede girar de 90 en 90 grados, no {0}",
+    ),
 ];

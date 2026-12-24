@@ -59,6 +59,28 @@ fn show_version(tab: &mut OpenTab, meta: tauri_api::PdfMetadata) {
     tab.meta.file_name = name;
 }
 
+/// Scroll only what is needed to see an element.
+fn bring_into_view(element: &web_sys::Element) {
+    let how = web_sys::ScrollIntoViewOptions::new();
+    how.set_inline(web_sys::ScrollLogicalPosition::Nearest);
+    how.set_block(web_sys::ScrollLogicalPosition::Nearest);
+    element.scroll_into_view_with_scroll_into_view_options(&how);
+}
+
+/// Commands that match a text, those that have it in their name first.
+fn palette_matches(query: &str) -> Vec<&'static PaletteItem> {
+    let query = query.trim().to_lowercase();
+    let has = |text: &'static str| {
+        text.to_lowercase().contains(&query) || t(text).to_lowercase().contains(&query)
+    };
+    let mut found: Vec<&PaletteItem> = PALETTE_ITEMS
+        .iter()
+        .filter(|item| [item.title, item.subtitle, item.badge].into_iter().any(has))
+        .collect();
+    found.sort_by_key(|item| !has(item.title));
+    found
+}
+
 /// Whether the file is in the temporary folder, which is emptied.
 fn is_temporary(path: &str) -> bool {
     path.contains("quinti-session-")
@@ -105,8 +127,8 @@ const PALETTE_ITEMS: &[PaletteItem] = &[
     },
     PaletteItem {
         id: "all_tools",
-        title: "All Tools Directory (36 Tools)",
-        subtitle: "Browse all 36 PDF tools",
+        title: "All Tools Directory",
+        subtitle: "Browse all PDF tools",
         badge: "View",
     },
     PaletteItem {
@@ -138,6 +160,12 @@ const PALETTE_ITEMS: &[PaletteItem] = &[
         title: "Export PDF (Word, Excel, PowerPoint, images…)",
         subtitle: "Convert to Word, Excel, PowerPoint, Markdown, HTML or images",
         badge: "Convert",
+    },
+    PaletteItem {
+        id: "print",
+        title: "Print",
+        subtitle: "Choose the printer, the paper and the size, and see how it comes out",
+        badge: "File",
     },
     PaletteItem {
         id: "organize",
@@ -233,6 +261,7 @@ pub fn App() -> impl IntoView {
         });
     }
     let (shortcuts_open, set_shortcuts_open) = signal(false);
+    let palette_pick = RwSignal::new(0_usize);
     let (palette_open, set_palette_open) = signal(false);
     let (palette_query, set_palette_query) = signal(String::new());
     let (drag_hover, set_drag_hover) = signal(false);
@@ -378,7 +407,7 @@ pub fn App() -> impl IntoView {
                         meta,
                         undo_stack: Vec::new(),
                         redo_stack: Vec::new(),
-                        dirty: is_office || unsaved.is_some(),
+                        dirty: is_office || unsaved.as_ref().is_some_and(|saved| saved.dirty),
                         initial_tool,
                     };
                     set_tabs.update(|list| list.push(new_tab));
@@ -420,10 +449,21 @@ pub fn App() -> impl IntoView {
         });
     });
 
+    // Made by Quinti: it asks where to save it, and until then it lives in the temporary folder
+    let open_new = move |path: String, name: String| {
+        let new = SavedSessionTab {
+            original_path: path.clone(),
+            working_path: path.clone(),
+            file_name: format!("{name}.pdf"),
+            dirty: false,
+        };
+        open_path_as(path, None, Some(new));
+    };
+
     let create_sample_cb = Callback::new(move |_: ()| {
         wasm_bindgen_futures::spawn_local(async move {
             match tauri_api::create_sample_pdf().await {
-                Ok(path) => open_path_with_tool(path, None),
+                Ok(path) => open_new(path, t("Sample document").to_string()),
                 Err(err) => set_status.set(StatusMsg {
                     kind: StatusKind::Err,
                     text: err,
@@ -435,7 +475,15 @@ pub fn App() -> impl IntoView {
     let create_template_cb = Callback::new(move |kind: String| {
         wasm_bindgen_futures::spawn_local(async move {
             match tauri_api::create_template_pdf(&kind).await {
-                Ok(path) => open_path_with_tool(path, None),
+                Ok(path) => {
+                    let name = match kind.as_str() {
+                        "invoice" => t("Invoice"),
+                        "resume" => t("Resume"),
+                        "flyer" => t("Event Flyer"),
+                        _ => t("Meeting Notes"),
+                    };
+                    open_new(path, name.to_string());
+                }
                 Err(err) => set_status.set(StatusMsg {
                     kind: StatusKind::Err,
                     text: err,
@@ -784,6 +832,7 @@ pub fn App() -> impl IntoView {
                         e.prevent_default();
                         set_palette_open.update(|v| *v = !*v);
                         set_palette_query.set(String::new());
+                        palette_pick.set(0);
                         return;
                     }
                     if key == "Escape" {
@@ -803,6 +852,11 @@ pub fn App() -> impl IntoView {
                             set_menu_open.set(false);
                             return;
                         }
+                    }
+                    // Without a document there is nothing to print, and the web view would print
+                    // the window itself
+                    if ctrl && key.eq_ignore_ascii_case("p") {
+                        e.prevent_default();
                     }
                     if ctrl && key.eq_ignore_ascii_case("o") {
                         e.prevent_default();
@@ -857,6 +911,19 @@ pub fn App() -> impl IntoView {
     let reading_places = StoredValue::new(HashMap::new());
     let app_owner = StoredValue::new(Owner::current().unwrap_or_default());
 
+    // With many tabs, the one that is opened comes into view
+    Effect::new(move |_| {
+        active_tab_id.track();
+        tabs.with(Vec::len);
+        request_animation_frame(|| {
+            let document = web_sys::window().and_then(|w| w.document());
+            let tab = document.and_then(|d| d.query_selector(".doc-tab.active").ok().flatten());
+            if let Some(tab) = tab {
+                bring_into_view(&tab);
+            }
+        });
+    });
+
     // The tools directory acts on the document the user was looking at
     let (last_doc_id, set_last_doc_id) = signal(String::new());
     Effect::new(move |_| {
@@ -873,6 +940,63 @@ pub fn App() -> impl IntoView {
             tab.map(|t| t.meta.file_name.clone())
         })
     });
+
+    // The menu of the web view offers to print or reload the window, which makes no sense here.
+    // Text fields keep theirs, and selected text can be copied.
+    let (copy_menu, set_copy_menu) = signal(None::<(i32, i32, String)>);
+    let on_menu = window_event_listener(leptos::ev::contextmenu, move |e| {
+        let target = e
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok());
+        if target.is_some_and(|el| matches!(el.tag_name().as_str(), "INPUT" | "TEXTAREA")) {
+            return;
+        }
+        e.prevent_default();
+        let selected = web_sys::window().and_then(|w| w.get_selection().ok().flatten());
+        let text = selected
+            .map(|s| String::from(s.to_string()))
+            .unwrap_or_default();
+        // Near the edges it moves inside the window
+        let edge = |side: Option<Result<wasm_bindgen::JsValue, _>>| {
+            side.and_then(Result::ok)
+                .and_then(|v| v.as_f64())
+                .unwrap_or(9e9) as i32
+        };
+        let window = web_sys::window();
+        let place = (
+            e.client_x()
+                .min(edge(window.as_ref().map(|w| w.inner_width())) - 100),
+            e.client_y()
+                .min(edge(window.as_ref().map(|w| w.inner_height())) - 48),
+        );
+        set_copy_menu.set((!text.trim().is_empty()).then_some((place.0, place.1, text)));
+    });
+    let on_press = window_event_listener(leptos::ev::pointerdown, move |e| {
+        let target = e
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok());
+        let inside = target.is_some_and(|el| el.closest(".copy-menu").ok().flatten().is_some());
+        if !inside && copy_menu.with_untracked(Option::is_some) {
+            set_copy_menu.set(None);
+        }
+    });
+    on_cleanup(move || {
+        on_menu.remove();
+        on_press.remove();
+    });
+
+    // The chosen command stays in view while the arrows go through the list
+    let scrolls_into_view = move |i: usize| {
+        let row = NodeRef::<leptos::html::Button>::new();
+        Effect::new(move |_| {
+            if palette_pick.get() == i
+                && let Some(row) = row.get()
+            {
+                bring_into_view(&row);
+            }
+        });
+        row
+    };
 
     let run_command = move |cmd: &str| {
         set_palette_open.set(false);
@@ -942,6 +1066,9 @@ pub fn App() -> impl IntoView {
                                          <button type="button" on:click=move |_| { set_menu_open.set(false); create_sample_cb.run(()); }>
                                              {tv("New Sample PDF")}
                                          </button>
+                                         <button type="button" on:click=move |_| { set_menu_open.set(false); run_command("print"); }>
+                                             {tv("Print… (Ctrl+P)")}
+                                         </button>
                                          <button type="button" on:click=move |_| { set_menu_open.set(false); combine_files_cb.run(()); }>
                                              {tv("Combine PDFs…")}
                                          </button>
@@ -977,6 +1104,7 @@ pub fn App() -> impl IntoView {
                              <button
                                  type="button"
                                  class=move || if active_tab_id.get() == "all_tools" { "chrome-btn active" } else { "chrome-btn" }
+                                 title=move || lang.get().all_tools()
                                  on:click=move |_| set_active_tab_id.set("all_tools".to_string())
                              >
                                  {svg_icon(IC_GRID, 15, "currentColor")}
@@ -1022,6 +1150,7 @@ pub fn App() -> impl IntoView {
                              <button
                                  type="button"
                                  class=move || if active_tab_id.get() == "spaces" { "chrome-btn spaces-pill active" } else { "chrome-btn spaces-pill" }
+                                 title=move || lang.get().work_across_files()
                                  on:click=move |_| set_active_tab_id.set("spaces".to_string())
                              >
                                  {svg_icon(IC_LAYERS, 14, "#f472b6")}
@@ -1031,6 +1160,7 @@ pub fn App() -> impl IntoView {
                              <button
                                  type="button"
                                  class="chrome-btn chrome-btn-outline"
+                                 title=tv("Create")
                                  on:click=move |_| create_sample_cb.run(())
                              >
                                  {svg_icon(IC_PLUS, 14, "currentColor")}
@@ -1237,6 +1367,17 @@ pub fn App() -> impl IntoView {
                          }}
                      </div>
 
+                     {move || copy_menu.get().map(|(x, y, text)| view! {
+                         <div class="copy-menu" style=format!("left:{x}px;top:{y}px")>
+                             <button type="button" on:click=move |_| {
+                                 let _ = crate::components::document_studio::copy_to_clipboard(&text);
+                                 set_copy_menu.set(None);
+                             }>
+                                 {tv("Copy")}
+                             </button>
+                         </div>
+                     })}
+
                      // Bottom Status Bar
                      <footer class="status-bar">
                          <span class=move || match status.get().kind {
@@ -1282,31 +1423,44 @@ pub fn App() -> impl IntoView {
                                      {svg_icon(IC_SEARCH, 16, "#94a3b8")}
                                      <input
                                          type="text"
-                                         autofocus=true
+                                         node_ref=crate::components::takes_focus()
                                          placeholder=move || lang.get().command_palette_placeholder()
                                          prop:value=move || palette_query.get()
-                                         on:input=move |ev| set_palette_query.set(event_target_value(&ev))
+                                         on:input=move |ev| {
+                                             set_palette_query.set(event_target_value(&ev));
+                                             palette_pick.set(0);
+                                         }
+                                         on:keydown=move |ev| {
+                                             let found = palette_matches(&palette_query.get_untracked());
+                                             let last = found.len().saturating_sub(1);
+                                             match ev.key().as_str() {
+                                                 "ArrowDown" => palette_pick.update(|n| *n = (*n + 1).min(last)),
+                                                 "ArrowUp" => palette_pick.update(|n| *n = n.saturating_sub(1)),
+                                                 "Enter" => {
+                                                     if let Some(item) = found.get(palette_pick.get_untracked()) {
+                                                         run_command(item.id);
+                                                     }
+                                                 }
+                                                 _ => return,
+                                             }
+                                             ev.prevent_default();
+                                         }
                                          style="flex:1;background:transparent;border:none;outline:none;color:var(--text);font-size:15px"
                                      />
                                      <kbd>"Esc"</kbd>
                                  </div>
                                  <div style="max-height:360px;overflow-y:auto;margin-top:8px;display:flex;flex-direction:column;gap:4px">
                                      {move || {
-                                         let q = palette_query.get().trim().to_lowercase();
-                                         PALETTE_ITEMS
-                                             .iter()
-                                             .filter(|item| {
-                                                 q.is_empty()
-                                                     || [item.title, item.subtitle, item.badge].iter().any(|text| {
-          text.to_lowercase().contains(&q) || t(text).to_lowercase().contains(&q)
-          })
-                                             })
-                                             .map(|item| {
+                                         palette_matches(&palette_query.get())
+                                             .into_iter()
+                                             .enumerate()
+                                             .map(|(i, item)| {
                                                  let id = item.id;
                                                  view! {
                                                      <button
                                                          type="button"
-                                                         class="tool-row"
+                                                         class=move || if palette_pick.get() == i { "tool-row active" } else { "tool-row" }
+                                                         node_ref=scrolls_into_view(i)
                                                          style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-radius:8px"
                                                          on:click=move |_| run_command(id)
                                                      >
@@ -1347,7 +1501,7 @@ pub fn App() -> impl IntoView {
                                      <div><kbd>"Ctrl+P"</kbd>{tv(" Print PDF")}</div>
                                      <div><kbd>"F11"</kbd>" / "<kbd>"Ctrl+L"</kbd>{tv(" Presentation Mode")}</div>
                                      <div><kbd>"Ctrl+0"</kbd>" / "<kbd>"1"</kbd>" / "<kbd>"2"</kbd>{tv(" Fit / 100% / Width")}</div>
-                                     <div><kbd>{tv("Pinch")}</kbd>" / "<kbd>"Ctrl+Wheel"</kbd>{tv(" Smooth Zoom")}</div>
+                                     <div><kbd>{tv("Pinch")}</kbd>" / "<kbd>{tv("Ctrl+Wheel")}</kbd>{tv(" Smooth Zoom")}</div>
                                      <div><kbd>"↑ ↓ ← →"</kbd>" / "<kbd>{tv("Space")}</kbd>{tv(" Scroll & Slides")}</div>
                                      <div><kbd>"Ctrl+Shift+±"</kbd>{tv(" Rotate CW / CCW")}</div>
                                      <div><kbd>"V"</kbd>" / "<kbd>"H"</kbd>" / "<kbd>"E"</kbd>{tv(" Select / Hand / Edit")}</div>

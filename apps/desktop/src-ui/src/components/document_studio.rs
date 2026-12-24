@@ -6,6 +6,7 @@ use crate::components::organize_grid_view::OrganizeGridView;
 use crate::components::page_loader::{
     Columns, KEEP_AROUND, PageFlow, PageLoader, Wanted, page_at, page_top,
 };
+use crate::components::print_modal::PrintModal;
 use crate::components::signature_modal::SignatureModal;
 use crate::components::signatures_panel::SignaturesPanel;
 use crate::i18n::{t, tp, tv};
@@ -51,9 +52,23 @@ enum StudioToolId {
     Text,
     Ocr,
     Highlight,
+    Print,
 }
 
 impl StudioToolId {
+    /// Tools without options: they start as soon as they are chosen
+    fn acts_at_once(self) -> bool {
+        matches!(
+            self,
+            Self::Ocr
+                | Self::InsertImage
+                | Self::Compare
+                | Self::Sanitize
+                | Self::Text
+                | Self::Print
+        )
+    }
+
     fn from_name(name: &str) -> Option<Self> {
         match name {
             "summary" => Some(Self::Summary),
@@ -84,6 +99,7 @@ impl StudioToolId {
             "sanitize" => Some(Self::Sanitize),
             "text" => Some(Self::Text),
             "ocr" => Some(Self::Ocr),
+            "print" => Some(Self::Print),
             _ => None,
         }
     }
@@ -311,7 +327,16 @@ fn measure_text_width_at_100px(
     })
 }
 
-fn copy_to_clipboard(text: &str) -> bool {
+/// Horizontal position when the user has not moved the page. It is centered, but while the page
+/// almost fits it stays clear of the floating bar on the left.
+fn resting_left(viewer: &web_sys::HtmlElement) -> f32 {
+    /// Room on both sides of the page, in `.viewer-scroll`
+    const SIDES: f32 = 128.0;
+    let hidden = (viewer.scroll_width() - viewer.client_width()) as f32;
+    (hidden / 2.0).min((hidden - SIDES).max(0.0))
+}
+
+pub fn copy_to_clipboard(text: &str) -> bool {
     let Some(win) = web_sys::window() else {
         return false;
     };
@@ -606,6 +631,9 @@ pub fn DocumentStudio(
         set_dirty_order.set(true);
     };
 
+    // Asked for from another screen: it runs once everything below is ready
+    let (tool_to_run, set_tool_to_run) = signal(None::<StudioToolId>);
+
     let run_ocr = move || {
         let path = tab.with_untracked(|t| t.meta.file_path.clone());
         set_busy.set(true);
@@ -670,6 +698,12 @@ pub fn DocumentStudio(
             if let Some(tool_name) = current.initial_tool.as_deref()
                 && let Some(tool) = StudioToolId::from_name(tool_name)
             {
+                on_status.run((StatusKind::Idle, "Ready".to_string()));
+                if tool.acts_at_once() {
+                    set_active_tool.set(None);
+                    set_tool_to_run.set(Some(tool));
+                    return;
+                }
                 set_active_tool.set(Some(tool));
                 set_left_open.set(true);
                 match tool {
@@ -700,7 +734,6 @@ pub fn DocumentStudio(
                             height: 0.075,
                         });
                     }
-                    StudioToolId::Ocr => run_ocr(),
                     StudioToolId::Highlight => {
                         set_quick_mode.set(QuickMode::Highlight);
                         set_overlay_rect.set(NormalizedRect {
@@ -712,6 +745,7 @@ pub fn DocumentStudio(
                     }
                     StudioToolId::Export => {
                         if let Some(format) = tool_name.strip_prefix("export_") {
+                            let format = if format == "images" { "png" } else { format };
                             set_export_format.set(format.to_string());
                         }
                     }
@@ -845,7 +879,7 @@ pub fn DocumentStudio(
             request_animation_frame(move || {
                 scroll_viewer_to(place.scroll_top);
                 if let Some(el) = viewer_ref.try_get_untracked().flatten() {
-                    let middle = (el.scroll_width() - el.client_width()) as f32 / 2.0;
+                    let middle = resting_left(&el);
                     el.set_scroll_left((middle + place.center_dx).round() as i32);
                     last_center_dx.set_value(place.center_dx);
                 }
@@ -890,7 +924,7 @@ pub fn DocumentStudio(
                     page_top(d, to, idx) + part * height - half
                 });
                 scroll_viewer_to(if old_top < 1.0 { 0.0 } else { top });
-                let left = (el.scroll_width() - el.client_width()) as f32 / 2.0 + dx;
+                let left = resting_left(&el) + dx;
                 el.set_scroll_left(left.round() as i32);
                 last_center_dx.set_value(dx);
             } else {
@@ -929,9 +963,7 @@ pub fn DocumentStudio(
         }
         let (top, view_h) = (el.scroll_top(), el.client_height());
         last_scroll_top.set_value(top as f32);
-        last_center_dx.set_value(
-            el.scroll_left() as f32 - (el.scroll_width() - el.client_width()) as f32 / 2.0,
-        );
+        last_center_dx.set_value(el.scroll_left() as f32 - resting_left(&el));
         update_visible_range();
         if own_scroll_top
             .get_value()
@@ -1165,7 +1197,12 @@ pub fn DocumentStudio(
         })
     };
 
+    // Document shown in the print window
+    let (print_file, set_print_file) = signal(None::<String>);
     let print_document = move || {
+        if print_file.with_untracked(Option::is_some) {
+            return;
+        }
         let path = ctx.path();
         // Pages turned or moved but not applied yet are printed as they are seen
         let changed = dirty_order.get_untracked().then(page_transforms);
@@ -1180,12 +1217,11 @@ pub fn DocumentStudio(
                     Err(err) => Err(err),
                 },
             };
-            let printed = match ready {
-                Ok(path) => tauri_api::print_pdf(&path).await,
-                Err(err) => Err(err),
-            };
-            match printed {
-                Ok(()) => on_status.run((StatusKind::Idle, "Ready".to_string())),
+            match ready {
+                Ok(path) => {
+                    on_status.run((StatusKind::Idle, "Ready".to_string()));
+                    set_print_file.set(Some(path));
+                }
                 Err(err) => on_status.run((StatusKind::Err, err)),
             }
         });
@@ -1202,6 +1238,13 @@ pub fn DocumentStudio(
             let typing = tag == "INPUT" || tag == "TEXTAREA" || tag == "SELECT";
             let ctrl = e.ctrl_key() || e.meta_key();
             let key = e.key();
+            // The print window has its own controls
+            if key != "Escape" && print_file.with_untracked(Option::is_some) {
+                if ctrl && key.eq_ignore_ascii_case("p") {
+                    e.prevent_default();
+                }
+                return;
+            }
 
             if ctrl && key.eq_ignore_ascii_case("f") {
                 e.prevent_default();
@@ -1342,6 +1385,10 @@ pub fn DocumentStudio(
                 return;
             }
             if key == "Escape" {
+                if print_file.with_untracked(Option::is_some) {
+                    set_print_file.set(None);
+                    return;
+                }
                 if presentation_mode.get_untracked() {
                     set_presentation_mode.set(false);
                     set_left_open.set(true);
@@ -1701,13 +1748,13 @@ pub fn DocumentStudio(
         });
     };
 
-    let handle_extract_text = move |_| {
+    let handle_extract_text = move || {
         let path = tab.with_untracked(|t| t.meta.file_path.clone());
         set_busy.set(true);
         wasm_bindgen_futures::spawn_local(async move {
             match tauri_api::extract_text(&path, None).await {
                 Ok(text) => {
-                    let len = text.len();
+                    let len = text.chars().count();
                     set_extracted_text.set(Some(text));
                     set_right_tab.set(Some(RightDrawerTab::Text));
                     on_status.run((StatusKind::Ok, format!("Extracted {len} characters.")));
@@ -1718,7 +1765,7 @@ pub fn DocumentStudio(
         });
     };
 
-    let handle_compare = move |_| {
+    let handle_compare = move || {
         let path = tab.with_untracked(|t| t.meta.file_path.clone());
         let page = current_source_page.get_untracked();
         wasm_bindgen_futures::spawn_local(async move {
@@ -2020,7 +2067,7 @@ pub fn DocumentStudio(
         });
     };
 
-    let handle_start_insert_image = move |_| {
+    let handle_start_insert_image = move || {
         wasm_bindgen_futures::spawn_local(async move {
             let Some(img_path) = tauri_api::pick_single_image().await else {
                 return;
@@ -2323,7 +2370,7 @@ pub fn DocumentStudio(
         });
     };
 
-    let handle_sanitize = move |_| {
+    let handle_sanitize = move || {
         let path = tab.with_untracked(|t| t.meta.file_path.clone());
         set_busy.set(true);
         wasm_bindgen_futures::spawn_local(async move {
@@ -2337,6 +2384,36 @@ pub fn DocumentStudio(
             set_busy.set(false);
         });
     };
+
+    Effect::new(move |_| {
+        let Some(tool) = tool_to_run.get() else {
+            return;
+        };
+        set_tool_to_run.set(None);
+        match tool {
+            StudioToolId::Ocr => run_ocr(),
+            StudioToolId::InsertImage => handle_start_insert_image(),
+            StudioToolId::Compare => handle_compare(),
+            StudioToolId::Sanitize => handle_sanitize(),
+            StudioToolId::Text => handle_extract_text(),
+            StudioToolId::Print => print_document(),
+            _ => {}
+        }
+    });
+
+    // A message about the previous tool does not stay when another one is opened
+    Effect::new(move |before: Option<(Option<StudioToolId>, bool)>| {
+        let now = (
+            active_tool.get(),
+            quick_mode.get() == QuickMode::EditContent,
+        );
+        if let Some((tool, editing)) = before
+            && (tool != now.0 || (editing && !now.1))
+        {
+            on_status.run((StatusKind::Idle, "Ready".to_string()));
+        }
+        now
+    });
 
     let handle_redact_text = move |_| {
         let query = redact_query.get_untracked().trim().to_string();
@@ -2715,7 +2792,7 @@ pub fn DocumentStudio(
                                 <button
                                     type="button"
                                     class="tool-row"
-                                    on:click=handle_start_insert_image
+                                    on:click=move |_| handle_start_insert_image()
                                 >
                                     {svg_icon(IC_IMAGE, 16, "#34d399")}
                                     {tv(" Insert Image onto Page")}
@@ -2852,7 +2929,7 @@ pub fn DocumentStudio(
                                 <button
                                     type="button"
                                     class="tool-row"
-                                    on:click=handle_compare
+                                    on:click=move |_| handle_compare()
                                 >
                                     {svg_icon(IC_COMPARE, 16, "#f472b6")}
                                     {tv(" Compare files (Visual Diff)")}
@@ -2903,7 +2980,7 @@ pub fn DocumentStudio(
                                 <button
                                     type="button"
                                     class="tool-row"
-                                    on:click=handle_sanitize
+                                    on:click=move |_| handle_sanitize()
                                 >
                                     {svg_icon(IC_SHIELD, 16, "#f87171")}
                                     {tv(" Sanitize Hidden Metadata")}
@@ -2920,7 +2997,7 @@ pub fn DocumentStudio(
                                 <button
                                     type="button"
                                     class="tool-row"
-                                    on:click=handle_extract_text
+                                    on:click=move |_| handle_extract_text()
                                 >
                                     {svg_icon(IC_FILE, 16, "#c084fc")}
                                     {tv(" Extract All Text")}
@@ -3950,7 +4027,7 @@ pub fn DocumentStudio(
                                                             <textarea
                                                                 class="inline-edit-textarea"
                                                                 rows=move || edit_block_value.with(|t| (t.chars().count() / 38 + 1 + t.matches('\n').count()).clamp(2, 9).to_string())
-                                                                autofocus=true
+                                                                node_ref=crate::components::takes_focus()
                                                                 aria-label=tv("Text")
                                                                 prop:value=move || edit_block_value.get()
                                                                 on:input=move |ev| set_edit_block_value.set(event_target_value(&ev))
@@ -4215,7 +4292,7 @@ pub fn DocumentStudio(
                         <button
                             type="button"
                             class="chrome-btn"
-                            on:click=handle_compare
+                            on:click=move |_| handle_compare()
                         >
                             {svg_icon(IC_COMPARE, 14, "#f472b6")}
                             {tv(" Compare")}
@@ -4483,7 +4560,7 @@ pub fn DocumentStudio(
                                                     <div><strong>{tv("Encrypted: ")}</strong>{if rep.encrypted { t("Yes") } else { "No" }}</div>
                                                     {has_issues.then(|| view! {
                                                         <ul style="padding-left:16px;display:flex;flex-direction:column;gap:6px;color:#fbbf24">
-                                                            {issues.into_iter().map(|issue| view! { <li>{issue}</li> }).collect_view()}
+                                                            {issues.into_iter().map(|issue| view! { <li>{tp(&issue)}</li> }).collect_view()}
                                                         </ul>
                                                     })}
                                                 </>
@@ -4779,6 +4856,12 @@ pub fn DocumentStudio(
                                     }
                                 }
                             }
+                            // A page that does not exist is not left written
+                            on:change=move |_| {
+                                if let Some(input) = page_jump_ref.get_untracked() {
+                                    input.set_value(&(active_index.get_untracked() + 1).to_string());
+                                }
+                            }
                             aria-label=tv("Current page")
                         />
                         <span style="font-size:11px;color:var(--text-muted)">
@@ -4869,6 +4952,19 @@ pub fn DocumentStudio(
                     on_close=Callback::new(move |_| set_organize_grid_open.set(false))
                 />
             </Show>
+
+            {move || print_file.get().map(|path| view! {
+                <PrintModal
+                    path=path
+                    title=tab.with_untracked(|t| t.meta.file_name.clone())
+                    current=active_index.get_untracked()
+                    on_close=Callback::new(move |()| set_print_file.set(None))
+                    on_done=Callback::new(move |text: String| {
+                        set_print_file.set(None);
+                        on_status.run((StatusKind::Ok, text));
+                    })
+                />
+            })}
 
             // Signature Modal (Draw or Type transparent PNG)
             <Show when=move || sig_modal_open.get()>

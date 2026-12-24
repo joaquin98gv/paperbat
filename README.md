@@ -27,7 +27,7 @@ Este proyecto parte de [Paperbat de TargetZero1](https://github.com/TargetZero1/
 | **Archivar y accesibilidad** | Convertir a PDF/A-2b, preparar para lectores de pantalla (estructura, título, idioma y descripción de imágenes) |
 | **Revisar** | Comparar dos versiones, auditoría de impresión, marcadores, resumen |
 
-La aplicación arranca en español y se puede cambiar a otros nueve idiomas; las partes más nuevas solo están en español e inglés.
+La aplicación está en español y en inglés.
 
 ![Comentarios con respuestas al costado del documento](docs/images/comentarios.png)
 
@@ -127,6 +127,7 @@ claude mcp add --scope user quinti -- /ruta/quinti.exe mcp --read-root /ruta/pdf
 
 ```text
 crates/pdf-core/          motor de PDF, sin código unsafe
+crates/printing/          impresión en Windows con medidas exactas
 apps/cli/                 línea de comandos y servidor MCP
 apps/desktop/src-ui/      interfaz (Leptos, WebAssembly)
 apps/desktop/src-tauri/   aplicación de escritorio (Tauri 2)

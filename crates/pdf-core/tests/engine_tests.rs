@@ -290,6 +290,24 @@ fn end_to_end_pdf_pipeline() {
     assert!(!summary.key_points.is_empty());
 
     let invoice = dir.join("invoice_template.pdf");
+    // Accents only show up if the fonts say which encoding they use
+    for kind in [
+        TemplateKind::Resume,
+        TemplateKind::MeetingNotes,
+        TemplateKind::Flyer,
+        TemplateKind::Invoice,
+    ] {
+        create_template_pdf(kind, &invoice).unwrap();
+        let doc = lopdf::Document::load(&invoice).unwrap();
+        for font in doc.objects.values().filter_map(|o| o.as_dict().ok()) {
+            if font.has(b"BaseFont") {
+                assert_eq!(
+                    font.get(b"Encoding").unwrap().as_name().unwrap(),
+                    b"WinAnsiEncoding"
+                );
+            }
+        }
+    }
     create_template_pdf(TemplateKind::Invoice, &invoice).unwrap();
     assert_eq!(inspect_pdf(&invoice).unwrap().page_count, 1);
 

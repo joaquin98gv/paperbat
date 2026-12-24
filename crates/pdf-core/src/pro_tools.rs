@@ -576,12 +576,14 @@ pub fn summarize_pdf(path: &Path, max_points: usize) -> Result<PdfSummary> {
 pub fn create_template_pdf(kind: TemplateKind, output: &Path) -> Result<()> {
     let mut doc = Document::with_version("1.5");
     let pages_id = doc.new_object_id();
-    let f_reg = doc.add_object(
-        dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" },
-    );
-    let f_bold = doc.add_object(
-        dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica-Bold" },
-    );
+    let mut font = |name: &str| {
+        doc.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "Type1", "BaseFont" => name,
+            "Encoding" => "WinAnsiEncoding",
+        })
+    };
+    let f_reg = font("Helvetica");
+    let f_bold = font("Helvetica-Bold");
     let resources_id = doc.add_object(dictionary! {
         "Font" => dictionary! { "F1" => f_reg, "F2" => f_bold },
     });
@@ -606,21 +608,9 @@ pub fn create_template_pdf(kind: TemplateKind, output: &Path) -> Result<()> {
                     678.0,
                     false,
                 ),
-                (
-                    "DESCRIPCIÓN                                       CANT.     IMPORTE",
-                    630.0,
-                    true,
-                ),
-                (
-                    "1. Primer producto o servicio                              1         1.500,00",
-                    602.0,
-                    false,
-                ),
-                (
-                    "2. Segundo producto o servicio                         1            850,00",
-                    580.0,
-                    false,
-                ),
+                ("DESCRIPCIÓN\tCANT.\tIMPORTE", 630.0, true),
+                ("1. Primer producto o servicio\t1\t1.500,00", 602.0, false),
+                ("2. Segundo producto o servicio\t1\t850,00", 580.0, false),
                 ("TOTAL A PAGAR: 2.350,00", 525.0, true),
                 (
                     "Forma de pago: transferencia o QR. ¡Gracias por tu compra!",
@@ -717,8 +707,14 @@ pub fn create_template_pdf(kind: TemplateKind, output: &Path) -> Result<()> {
                 if bold { 13 } else { 11 }.into(),
             ],
         ));
-        ops.push(Operation::new("Td", vec![44.into(), y.into()]));
-        ops.push(Operation::new("Tj", vec![winansi(text)]));
+        // Tabs separate the columns of a table
+        let mut from = 0;
+        for (part, column) in text.split('\t').zip([44, 320, 400]) {
+            let y: Object = if from == 0 { y.into() } else { 0.into() };
+            ops.push(Operation::new("Td", vec![(column - from).into(), y]));
+            ops.push(Operation::new("Tj", vec![winansi(part)]));
+            from = column;
+        }
         ops.push(Operation::new("ET", vec![]));
     }
 

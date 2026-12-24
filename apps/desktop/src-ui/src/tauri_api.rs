@@ -1327,46 +1327,107 @@ pub async fn delete_comment(input: &str, id: &str, output: &str) -> Result<(), S
     .await
 }
 
-/// Open the print dialog with the pages of a PDF, not with the window of the app. The file is
-/// loaded in a hidden frame, where the web view prints it with its own PDF engine: text stays
-/// sharp and each page keeps its size.
-pub async fn print_pdf(path: &str) -> Result<(), String> {
-    fn show(bytes: &JsValue) -> Result<(), JsValue> {
-        const FRAME_ID: &str = "print-frame";
-        let window = web_sys::window().ok_or("window")?;
-        let document = window.document().ok_or("document")?;
-        // The previous one is kept until now: its dialog may have been open for long
-        if let Some(old) = document.get_element_by_id(FRAME_ID) {
-            if let Some(url) = old.get_attribute("src") {
-                let _ = web_sys::Url::revoke_object_url(&url);
-            }
-            old.remove();
-        }
-        let options = web_sys::BlobPropertyBag::new();
-        options.set_type("application/pdf");
-        let parts = js_sys::Array::of1(bytes);
-        let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &options)?;
-        let frame: web_sys::HtmlIFrameElement = document.create_element("iframe")?.dyn_into()?;
-        frame.set_id(FRAME_ID);
-        frame.set_attribute("aria-hidden", "true")?;
-        frame.set_attribute("tabindex", "-1")?;
-        let loaded = frame.clone();
-        let on_load = Closure::once_into_js(move || {
-            if let Some(inside) = loaded.content_window() {
-                let _ = inside.focus();
-                let _ = inside.print();
-            }
-        });
-        frame.set_onload(Some(on_load.unchecked_ref()));
-        frame.set_src(&web_sys::Url::create_object_url_with_blob(&blob)?);
-        document.body().ok_or("body")?.append_child(&frame)?;
-        Ok(())
-    }
-    let args = serde_wasm_bindgen::to_value(&serde_json::json!({ "path": path }));
-    let args = args.map_err(|e| e.to_string())?;
-    let text = |e: JsValue| e.as_string().unwrap_or_else(|| format!("{e:?}"));
-    let bytes = invoke("cmd_read_pdf", args).await.map_err(text)?;
-    show(&bytes).map_err(text)
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Printer {
+    pub name: String,
+    pub is_default: bool,
+}
+
+/// Sizes in millimeters.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Paper {
+    pub id: i16,
+    pub name: String,
+    pub width: f32,
+    pub height: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct PrinterSetup {
+    pub papers: Vec<Paper>,
+    pub paper: i16,
+    pub has_color: bool,
+    pub color: bool,
+    pub has_two_sides: bool,
+    pub sides: String,
+    pub copies: u32,
+    pub max_copies: u32,
+    /// Left, top, right and bottom
+    pub margins: [f32; 4],
+    pub settings: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PrintLayout {
+    pub width: f32,
+    pub height: f32,
+    pub pages: Vec<usize>,
+    pub per_sheet: usize,
+    pub sizing: String,
+    pub orientation: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PrintPlace {
+    pub page: usize,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub scale: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PrintSheet {
+    pub width: f32,
+    pub height: f32,
+    pub places: Vec<PrintPlace>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PrintJob {
+    pub printer: String,
+    pub paper: i16,
+    pub color: bool,
+    pub sides: String,
+    pub copies: u32,
+    pub settings: Vec<u8>,
+    pub title: String,
+}
+
+pub async fn printers() -> Result<Vec<Printer>, String> {
+    tauri_invoke("cmd_printers", &serde_json::json!({})).await
+}
+
+pub async fn printer_setup(
+    printer: &str,
+    paper: Option<i16>,
+    settings: &[u8],
+) -> Result<PrinterSetup, String> {
+    let args = serde_json::json!({ "printer": printer, "paper": paper, "settings": settings });
+    tauri_invoke("cmd_printer_setup", &args).await
+}
+
+pub async fn printer_dialog(printer: &str, settings: &[u8]) -> Result<Option<Vec<u8>>, String> {
+    let args = serde_json::json!({ "printer": printer, "settings": settings });
+    tauri_invoke("cmd_printer_dialog", &args).await
+}
+
+pub async fn print_sizes(path: &str) -> Result<Vec<(f32, f32)>, String> {
+    tauri_invoke("cmd_print_sizes", &serde_json::json!({ "path": path })).await
+}
+
+pub async fn print_plan(
+    sizes: &[(f32, f32)],
+    layout: &PrintLayout,
+) -> Result<Vec<PrintSheet>, String> {
+    let args = serde_json::json!({ "sizes": sizes, "layout": layout });
+    tauri_invoke("cmd_print_plan", &args).await
+}
+
+pub async fn print(path: &str, sheets: &[PrintSheet], job: &PrintJob) -> Result<(), String> {
+    let args = serde_json::json!({ "path": path, "sheets": sheets, "job": job });
+    tauri_invoke_unit("cmd_print", &args).await
 }
 
 pub fn storage_get(key: &str) -> Option<String> {

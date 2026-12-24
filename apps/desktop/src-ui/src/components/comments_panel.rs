@@ -96,7 +96,7 @@ pub fn CommentsPanel(
                 <textarea
                     class="input"
                     rows="3"
-                    autofocus=true
+                    node_ref=crate::components::takes_focus()
                     placeholder=tv("Write here…")
                     prop:value=move || text.get()
                     on:input=move |ev| text.set(event_target_value(&ev))

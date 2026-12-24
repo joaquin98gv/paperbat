@@ -2,6 +2,25 @@
 
 All notable changes to Quinti are documented in this file.
 
+## 1.2.1
+
+### New in 1.2.1
+- **Print window of its own**: printer, copies, paper, pages, size, direction, one, two or four pages per side, color and both sides, with a preview that is laid out by the same code that prints. Pages come out at their real size, and smaller only when they do not fit on the paper. The options of the printer itself (tray, quality) are one click away.
+- The command palette can be used with the arrows and Enter.
+
+### Fixed in 1.2.1
+- Printing a second time could print the window of Quinti instead of the document.
+- "Insert image", "Compare", "Clean hidden metadata" and "Extract all text" did nothing when opened from "All tools".
+- Templates lost their accents. They also ask where to be saved: before, a new invoice replaced the last one.
+- Only the languages that are complete are offered: Spanish and English. About thirty messages were still in English.
+- The command palette and other fields take the cursor each time they are opened, not just the first time.
+- With many tabs, the one that is opened comes into view.
+- The message of a tool no longer stays when another one is opened.
+- F5 and the browser menu could reload the window and lose the work.
+- In narrow windows the tabs keep their room and no button is cut.
+- A page number that does not exist is no longer left written in the page box.
+- The page no longer opens under the floating bar of tools when it almost fits.
+
 ## 1.2.0
 
 ### New in 1.2.0
