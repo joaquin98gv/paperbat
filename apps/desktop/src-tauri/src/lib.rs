@@ -3,17 +3,18 @@
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use pdf_core::{
     BookmarkItem, CompressOptions, CompressPreset, CompressionReport, CropMargins, FormFieldInfo,
-    HeaderFooterConfig, ImageExportFormat, NormPoint, NormalizedRect, PageEditableContent,
-    PageTransform, PdfMetadata, PdfSummary, PreflightReport, RgbColor, SearchHit, TemplateKind,
-    add_freehand_ink, add_header_footer_bates, add_highlight_rect, add_redact_rect, add_stamp,
-    add_sticky_note, add_text_annotation, add_watermark, burst_pdf, compare_pdfs, compress_pdf,
-    create_sample_pdf, create_template_pdf, crop_pages, delete_pdf_image, docx_to_pdf,
-    edit_text_block_in_place, export_pages_to_images, export_to_docx, export_to_html,
-    export_to_markdown, extract_text, fill_form_fields, find_and_replace_text, images_to_pdf,
-    insert_blank_page, insert_image_on_page, inspect_page_elements, inspect_pdf, list_bookmarks,
-    list_form_fields, merge_pdfs, parse_page_ranges, preflight_audit, protect_pdf, render_page_png,
-    reorder_and_transform, replace_pdf_image, sanitize_metadata, search_text, split_pdf,
-    stamp_signature_png, summarize_pdf, unlock_pdf, update_metadata,
+    HeaderFooterConfig, ImageExportFormat, NormPoint, NormalizedRect, OcrReport,
+    PageEditableContent, PageTransform, PdfMetadata, PdfSummary, PreflightReport, RedactReport,
+    RgbColor, SearchHit, TemplateKind, XlsxReport, add_freehand_ink, add_header_footer_bates,
+    add_highlight_rect, add_redact_rect, add_stamp, add_sticky_note, add_text_annotation,
+    add_watermark, burst_pdf, compare_pdfs, compress_pdf, create_sample_pdf, create_template_pdf,
+    crop_pages, delete_pdf_image, docx_to_pdf, edit_text_block_in_place, export_pages_to_images,
+    export_to_docx, export_to_html, export_to_markdown, export_to_xlsx, extract_text,
+    fill_form_fields, find_and_replace_text, images_to_pdf, insert_blank_page,
+    insert_image_on_page, inspect_page_elements, inspect_pdf, list_bookmarks, list_form_fields,
+    merge_pdfs, ocr_pdf, parse_page_ranges, preflight_audit, protect_pdf, redact_text,
+    render_page_png, reorder_and_transform, replace_pdf_image, sanitize_metadata, search_text,
+    split_pdf, stamp_signature_png, summarize_pdf, unlock_pdf, update_metadata,
 };
 use serde::Serialize;
 use std::collections::HashMap;
@@ -660,6 +661,40 @@ async fn cmd_export_docx(input: String, output: String) -> Result<usize, String>
 }
 
 #[tauri::command]
+async fn cmd_export_xlsx(input: String, output: String) -> Result<XlsxReport, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        export_to_xlsx(&PathBuf::from(input), &PathBuf::from(output))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn cmd_ocr_pdf(input: String, language: String, output: String) -> Result<OcrReport, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        ocr_pdf(&PathBuf::from(input), &language, &PathBuf::from(output))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn cmd_redact_text(
+    input: String,
+    texts: Vec<String>,
+    output: String,
+) -> Result<RedactReport, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        redact_text(&PathBuf::from(input), &texts, &PathBuf::from(output))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn cmd_export_markdown(input: String, output: String) -> Result<usize, String> {
     tauri::async_runtime::spawn_blocking(move || {
         export_to_markdown(&PathBuf::from(input), &PathBuf::from(output))
@@ -919,14 +954,14 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            let show_item = MenuItem::with_id(app, "show", "Open Paperbat", true, None::<&str>)?;
-            let open_item = MenuItem::with_id(app, "open_pdf", "Open PDF…", true, None::<&str>)?;
+            let show_item = MenuItem::with_id(app, "show", "Abrir Paperbat", true, None::<&str>)?;
+            let open_item = MenuItem::with_id(app, "open_pdf", "Abrir PDF…", true, None::<&str>)?;
             let combine_item =
-                MenuItem::with_id(app, "combine_pdfs", "Combine PDFs…", true, None::<&str>)?;
+                MenuItem::with_id(app, "combine_pdfs", "Unir PDF…", true, None::<&str>)?;
             let images_item =
-                MenuItem::with_id(app, "images_to_pdf", "Images → PDF…", true, None::<&str>)?;
+                MenuItem::with_id(app, "images_to_pdf", "Imágenes a PDF…", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
-            let quit_item = MenuItem::with_id(app, "quit", "Quit Paperbat", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
             let tray_menu = Menu::with_items(
                 app,
                 &[
@@ -941,7 +976,7 @@ pub fn run() {
             )?;
 
             let mut tray_builder = TrayIconBuilder::new()
-                .tooltip("Paperbat — Free Offline PDF Studio (Click to open)")
+                .tooltip("Paperbat")
                 .menu(&tray_menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id().as_ref() {
@@ -1031,6 +1066,9 @@ pub fn run() {
             cmd_export_images,
             cmd_export_docx,
             cmd_export_markdown,
+            cmd_export_xlsx,
+            cmd_ocr_pdf,
+            cmd_redact_text,
             cmd_export_html,
             cmd_list_bookmarks,
             cmd_list_form_fields,

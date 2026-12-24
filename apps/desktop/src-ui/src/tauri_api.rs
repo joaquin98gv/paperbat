@@ -148,6 +148,7 @@ pub struct HeaderFooterConfig {
     pub bates_prefix: Option<String>,
     pub bates_start: u32,
     pub font_size: f32,
+    pub page_label: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -800,6 +801,55 @@ pub async fn export_docx(input: &str, output: &str) -> Result<u32, String> {
     tauri_invoke(
         "cmd_export_docx",
         &serde_json::json!({ "input": input, "output": output }),
+    )
+    .await
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct XlsxReport {
+    pub tables: usize,
+    pub rows: usize,
+    pub pages_without_text: Vec<u32>,
+}
+
+pub async fn export_xlsx(input: &str, output: &str) -> Result<XlsxReport, String> {
+    tauri_invoke(
+        "cmd_export_xlsx",
+        &serde_json::json!({ "input": input, "output": output }),
+    )
+    .await
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct OcrReport {
+    pub pages: Vec<u32>,
+    pub words: usize,
+}
+
+pub async fn ocr_pdf(input: &str, language: &str, output: &str) -> Result<OcrReport, String> {
+    tauri_invoke(
+        "cmd_ocr_pdf",
+        &serde_json::json!({ "input": input, "language": language, "output": output }),
+    )
+    .await
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RedactReport {
+    pub matches: usize,
+    pub other_copies: usize,
+    pub pages_without_text: Vec<u32>,
+    pub has_attachments: bool,
+}
+
+pub async fn redact_text(
+    input: &str,
+    texts: &[String],
+    output: &str,
+) -> Result<RedactReport, String> {
+    tauri_invoke(
+        "cmd_redact_text",
+        &serde_json::json!({ "input": input, "texts": texts, "output": output }),
     )
     .await
 }

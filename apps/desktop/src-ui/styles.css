@@ -73,7 +73,7 @@
   --scrollbar-thumb-hover: rgba(255, 255, 255, 0.28);
 
   /* Hero Gradient & Glass Cards */
-  --hero-bg: radial-gradient(120% 145% at 6% 0%, #f05a74 0%, #ca2556 38%, #821948 72%, #2e1127 100%);
+  --hero-bg: radial-gradient(120% 145% at 6% 0%, #6a4fe0 0%, #4733ad 38%, #2a1f73 72%, #130e36 100%);
   --hero-border: rgba(255, 255, 255, 0.12);
   --hero-card-bg: rgba(16, 11, 17, 0.62);
   --hero-card-hover: rgba(22, 15, 24, 0.78);
@@ -150,7 +150,7 @@
   --scrollbar-thumb-hover: rgba(15, 23, 42, 0.34);
 
   /* Hero Gradient & Glass Cards */
-  --hero-bg: radial-gradient(120% 145% at 6% 0%, #f56880 0%, #d42b5d 40%, #981e50 74%, #491435 100%);
+  --hero-bg: radial-gradient(120% 145% at 6% 0%, #7a60ee 0%, #5540c4 40%, #37299a 74%, #1f1760 100%);
   --hero-border: rgba(15, 23, 42, 0.08);
   --hero-card-bg: rgba(22, 12, 22, 0.56);
   --hero-card-hover: rgba(22, 12, 22, 0.72);

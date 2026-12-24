@@ -134,7 +134,7 @@ pub fn create_sample_pdf(output: &Path, num_pages: u32) -> Result<()> {
                 Operation::new(
                     "Tj",
                     vec![winansi(format!(
-                        "Paperbat Sample - Page {page_idx} of {count}"
+                        "Documento de ejemplo - Página {page_idx} de {count}"
                     ))],
                 ),
                 Operation::new("ET", vec![]),
@@ -146,7 +146,7 @@ pub fn create_sample_pdf(output: &Path, num_pages: u32) -> Result<()> {
                 Operation::new(
                     "Tj",
                     vec![winansi(
-                        "100% Pure-Rust Offline PDF Engine (hayro + lopdf).",
+                        "Prueba aquí las herramientas: nada sale de tu equipo.",
                     )],
                 ),
                 Operation::new("ET", vec![]),
@@ -173,7 +173,7 @@ pub fn create_sample_pdf(output: &Path, num_pages: u32) -> Result<()> {
     );
 
     let info_id = doc.add_object(dictionary! {
-        "Title" => Object::string_literal("Paperbat Sample Document"),
+        "Title" => lopdf::text_string("Documento de ejemplo"),
         "Author" => Object::string_literal("Paperbat"),
         "Creator" => Object::string_literal("paperbat"),
     });

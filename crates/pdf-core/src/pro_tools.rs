@@ -35,6 +35,9 @@ pub struct HeaderFooterConfig {
     pub bates_prefix: Option<String>,
     pub bates_start: u32,
     pub font_size: f32,
+    /// Text of the page numbers, with `{page}` and `{total}`
+    #[serde(default)]
+    pub page_label: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -191,7 +194,7 @@ pub fn add_sticky_note(
         "Subtype" => "Text",
         "Rect" => vec![ax.min(bx).into(), ay.min(by).into(), ax.max(bx).into(), ay.max(by).into()],
         "Contents" => lopdf::text_string(comment),
-        "T" => lopdf::text_string(if author.trim().is_empty() { "Paperbat" } else { author }),
+        "T" => lopdf::text_string(if author.trim().is_empty() { "Usuario" } else { author }),
         "Name" => "Comment",
         "C" => vec![1.0.into(), 0.82.into(), 0.12.into()],
     });
@@ -420,8 +423,13 @@ pub fn add_header_footer_bates(
         }
 
         if cfg.include_page_numbers {
-            let label = format!("Page {page_num} of {total}");
-            let est_w = label.len() as f32 * size * 0.52;
+            let label = cfg
+                .page_label
+                .as_deref()
+                .unwrap_or("Página {page} de {total}")
+                .replace("{page}", &page_num.to_string())
+                .replace("{total}", &total.to_string());
+            let est_w = label.chars().count() as f32 * size * 0.52;
             draw_line(label, (w - est_w) * 0.5, 18.0);
         }
 
@@ -668,134 +676,98 @@ pub fn create_template_pdf(kind: TemplateKind, output: &Path) -> Result<()> {
     );
     let (title, accent, lines): TemplateSpec = match kind {
         TemplateKind::Invoice => (
-            "INVOICE #INV-2026-001",
+            "FACTURA Nº 0001",
             (0.85, 0.14, 0.30),
             vec![
                 (
-                    "From: Your Company Name  |  billing@company.com",
+                    "De: Nombre de tu empresa  |  correo@empresa.com",
                     700.0,
                     false,
                 ),
-                ("Bill To: Client Name  |  Due Date: 30 Days", 678.0, false),
                 (
-                    "DESCRIPTION                                         QTY      AMOUNT",
+                    "Cliente: Nombre del cliente  |  Vence: 30 días",
+                    678.0,
+                    false,
+                ),
+                (
+                    "DESCRIPCIÓN                                       CANT.     IMPORTE",
                     630.0,
                     true,
                 ),
                 (
-                    "1. Software Consulting & Architecture               1        $1,500.00",
+                    "1. Primer producto o servicio                              1         1.500,00",
                     602.0,
                     false,
                 ),
                 (
-                    "2. UI/UX Design & Prototyping                       1          $850.00",
+                    "2. Segundo producto o servicio                         1            850,00",
                     580.0,
                     false,
                 ),
-                ("TOTAL DUE: $2,350.00", 525.0, true),
+                ("TOTAL A PAGAR: 2.350,00", 525.0, true),
                 (
-                    "Payment Notes: Bank Transfer / QRIS. Thank you for your business!",
+                    "Forma de pago: transferencia o QR. ¡Gracias por tu compra!",
                     480.0,
                     false,
                 ),
             ],
         ),
         TemplateKind::Resume => (
-            "ALEX RIVERA — SOFTWARE ENGINEER",
+            "TU NOMBRE — PROFESIÓN",
             (0.11, 0.36, 0.78),
             vec![
                 (
-                    "email@example.com  |  github.com/username  |  Jakarta, Indonesia",
+                    "correo@ejemplo.com  |  Teléfono  |  Ciudad, País",
                     700.0,
                     false,
                 ),
-                ("EXPERIENCE", 652.0, true),
+                ("EXPERIENCIA", 652.0, true),
+                ("Cargo — Empresa (2024 - actualidad)", 628.0, true),
                 (
-                    "Senior Systems Engineer — Acme Corp (2024 - Present)",
-                    628.0,
-                    true,
-                ),
-                (
-                    "- Architected high-throughput Rust microservices handling 50k+ RPS.",
+                    "- Describe un logro importante, con números si puedes.",
                     608.0,
                     false,
                 ),
+                ("- Describe otra responsabilidad o resultado.", 590.0, false),
+                ("HABILIDADES", 542.0, true),
                 (
-                    "- Reduced cloud memory consumption by 68% across core APIs.",
-                    590.0,
-                    false,
-                ),
-                ("SKILLS", 542.0, true),
-                (
-                    "Rust, TypeScript, React, PostgreSQL, Docker, Linux, Distributed Systems",
+                    "Primera habilidad, segunda habilidad, idiomas, herramientas",
                     518.0,
                     false,
                 ),
             ],
         ),
         TemplateKind::MeetingNotes => (
-            "PROJECT MEETING NOTES",
+            "MINUTA DE REUNIÓN",
             (0.10, 0.55, 0.38),
             vec![
+                ("Fecha:                    |   Participantes:", 700.0, false),
+                ("TEMAS Y DECISIONES", 652.0, true),
+                ("1. Primer tema tratado y qué se decidió.", 628.0, false),
+                ("2. Segundo tema tratado y qué se decidió.", 606.0, false),
+                ("TAREAS", 558.0, true),
                 (
-                    "Date: December 2026   |   Attendees: Product, Engineering, Design",
-                    700.0,
-                    false,
-                ),
-                ("AGENDA & KEY DECISIONS", 652.0, true),
-                (
-                    "1. Confirmed v0.2 milestone scope and release schedule.",
-                    628.0,
-                    false,
-                ),
-                (
-                    "2. Prioritized offline performance and zero-telemetry architecture.",
-                    606.0,
-                    false,
-                ),
-                ("ACTION ITEMS", 558.0, true),
-                (
-                    "[ ] Finalize automated integration tests (Owner: Engineering)",
+                    "[ ] Primera tarea (Responsable:            Fecha:            )",
                     534.0,
                     false,
                 ),
                 (
-                    "[ ] Publish public GitHub release binaries (Owner: Release Lead)",
+                    "[ ] Segunda tarea (Responsable:            Fecha:            )",
                     512.0,
                     false,
                 ),
             ],
         ),
         TemplateKind::Flyer => (
-            "COMMUNITY TECH SUMMIT 2026",
+            "NOMBRE DEL EVENTO",
             (0.48, 0.20, 0.80),
             vec![
-                (
-                    "Open-Source Systems, Rust & Local-First Software",
-                    695.0,
-                    true,
-                ),
-                (
-                    "Saturday, 10:00 AM - 5:00 PM  |  Main Auditorium & Online",
-                    662.0,
-                    false,
-                ),
-                ("HIGHLIGHTS", 614.0, true),
-                (
-                    "- Live Rust systems & desktop architecture workshops",
-                    588.0,
-                    false,
-                ),
-                (
-                    "- Open-source maintainer lightning talks & Q&A",
-                    564.0,
-                    false,
-                ),
-                (
-                    "Free Admission — Edit this flyer directly inside Paperbat!",
-                    510.0,
-                    true,
-                ),
+                ("Una frase que invite a participar", 695.0, true),
+                ("Sábado, 10:00 a 17:00  |  Lugar del evento", 662.0, false),
+                ("QUÉ HABRÁ", 614.0, true),
+                ("- Primera actividad", 588.0, false),
+                ("- Segunda actividad", 564.0, false),
+                ("Entrada libre", 510.0, true),
             ],
         ),
     };
@@ -855,7 +827,7 @@ pub fn create_template_pdf(kind: TemplateKind, output: &Path) -> Result<()> {
     );
     let info_id = doc.add_object(dictionary! {
         "Title" => lopdf::text_string(title),
-        "Creator" => Object::string_literal("Paperbat Template Studio"),
+        "Creator" => Object::string_literal("Paperbat"),
     });
     let catalog_id = doc.add_object(dictionary! {
         "Type" => "Catalog",

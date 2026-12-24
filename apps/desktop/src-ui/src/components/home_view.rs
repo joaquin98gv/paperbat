@@ -1,4 +1,4 @@
-use crate::i18n::Lang;
+use crate::i18n::{Lang, t, tp, tv};
 use crate::icons::*;
 use crate::tauri_api::{self, format_bytes};
 use crate::types::RecentFileEntry;
@@ -244,7 +244,7 @@ pub fn HomeView(
                         type="text"
                         prop:value=move || search.get()
                         on:input=move |ev| set_search.set(event_target_value(&ev))
-                        placeholder="Search recent files…"
+                        placeholder=tv("Search recent files…")
                     />
                 </div>
 
@@ -255,7 +255,7 @@ pub fn HomeView(
                         on:click=move |_| set_nav.set(HomeNav::Recent)
                     >
                         {svg_icon(IC_CLOCK, 15, "currentColor")}
-                        <span>"Recent"</span>
+                        <span>{tv("Recent")}</span>
                         <Show when=move || !recent_files.get().is_empty()>
                             <span class="nav-item-badge">{move || recent_files.get().len()}</span>
                         </Show>
@@ -267,7 +267,7 @@ pub fn HomeView(
                         on:click=move |_| set_nav.set(HomeNav::Starred)
                     >
                         {svg_icon(IC_STAR, 15, "currentColor")}
-                        <span>"Starred"</span>
+                        <span>{tv("Starred")}</span>
                         <Show when=move || { starred_count.get() > 0 }>
                             <span class="nav-item-badge">{move || starred_count.get()}</span>
                         </Show>
@@ -289,11 +289,11 @@ pub fn HomeView(
                     >
                         {svg_icon(IC_GRID, 15, "currentColor")}
                         <span>{move || lang.get().all_tools()}</span>
-                        <span class="nav-item-badge">"34"</span>
+                        <span class="nav-item-badge">"36"</span>
                     </button>
                 </div>
 
-                <div class="nav-section-title">"Files"</div>
+                <div class="nav-section-title">{tv("Files")}</div>
                 <div>
                     <button
                         type="button"
@@ -301,7 +301,7 @@ pub fn HomeView(
                         on:click=move |_| on_open_file.run(())
                     >
                         {svg_icon(IC_FOLDER, 15, "currentColor")}
-                        <span>"My computer"</span>
+                        <span>{tv("My computer")}</span>
                     </button>
                     <button
                         type="button"
@@ -309,7 +309,7 @@ pub fn HomeView(
                         on:click=move |_| on_images_to_pdf.run(())
                     >
                         {svg_icon(IC_IMAGE, 15, "currentColor")}
-                        <span>"Images to PDF"</span>
+                        <span>{tv("Images to PDF")}</span>
                     </button>
                     <button
                         type="button"
@@ -317,11 +317,11 @@ pub fn HomeView(
                         on:click=move |_| on_create_sample.run(())
                     >
                         {svg_icon(IC_SPARKLES, 15, "currentColor")}
-                        <span>"Sample PDF"</span>
+                        <span>{tv("Sample PDF")}</span>
                     </button>
                 </div>
 
-                <div class="nav-section-title">"Templates"</div>
+                <div class="nav-section-title">{tv("Templates")}</div>
                 <div>
                     {TEMPLATES
                         .iter()
@@ -335,7 +335,7 @@ pub fn HomeView(
                                     on:click=move |_| on_create_template.run(kind.to_string())
                                 >
                                     {svg_icon(IC_FILE, 14, "currentColor")}
-                                    <span>{title}</span>
+                                    <span>{tv(title)}</span>
                                 </button>
                             }
                         })
@@ -345,7 +345,7 @@ pub fn HomeView(
 
             <div
                 class=move || if resizing_sidebar.get() { "sidebar-resizer dragging" } else { "sidebar-resizer" }
-                title="Drag to resize sidebar · Double-click to reset"
+                title=tv("Drag to resize sidebar · Double-click to reset")
                 on:dblclick=move |_| {
                     set_sidebar_w.set(232.0);
                     tauri_api::storage_set("paperbat.home.sidebar_w", "232");
@@ -388,8 +388,8 @@ pub fn HomeView(
                     <div class="hero-cards">
                         <div class="hero-card">
                             <div>
-                                <h3>"PDF Spaces"</h3>
-                                <p>"Group multiple documents to search and summarize together."</p>
+                                <h3>{tv("PDF Spaces")}</h3>
+                                <p>{tv("Group multiple documents to search and summarize together.")}</p>
                             </div>
                             <div class="hero-card-actions">
                                 <button
@@ -397,7 +397,7 @@ pub fn HomeView(
                                     class="btn btn-primary"
                                     on:click=move |_| on_open_spaces.run(())
                                 >
-                                    "Open Space"
+                                    {tv("Open Space")}
                                 </button>
                                 <button
                                     type="button"
@@ -405,15 +405,15 @@ pub fn HomeView(
                                     on:click=move |_| on_create_sample.run(())
                                 >
                                     {svg_icon(IC_SPARKLES, 13, "currentColor")}
-                                    <span>"Sample PDF"</span>
+                                    <span>{tv("Sample PDF")}</span>
                                 </button>
                             </div>
                         </div>
 
                         <div class="hero-card">
                             <div>
-                                <h3>"Compress & Prepare"</h3>
-                                <p>"Optimize file size, add watermarks, headers, or Bates numbers."</p>
+                                <h3>{tv("Compress & Prepare")}</h3>
+                                <p>{tv("Optimize file size, add watermarks, headers, or Bates numbers.")}</p>
                             </div>
                             <div class="hero-card-actions">
                                 <button
@@ -421,15 +421,15 @@ pub fn HomeView(
                                     class="btn"
                                     on:click=move |_| on_quick_action.run("compress".to_string())
                                 >
-                                    "Choose file"
+                                    {tv("Choose file")}
                                 </button>
                             </div>
                         </div>
 
                         <div class="hero-card">
                             <div>
-                                <h3>"Edit, Sign & Redact"</h3>
-                                <p>"Edit text and images in place, sign, annotate, or permanently redact."</p>
+                                <h3>{tv("Edit, Sign & Redact")}</h3>
+                                <p>{tv("Edit text and images in place, sign, annotate, or permanently redact.")}</p>
                             </div>
                             <div class="hero-card-actions">
                                 <button
@@ -437,7 +437,7 @@ pub fn HomeView(
                                     class="btn"
                                     on:click=move |_| on_quick_action.run("edit".to_string())
                                 >
-                                    "Choose file"
+                                    {tv("Choose file")}
                                 </button>
                             </div>
                         </div>
@@ -468,7 +468,7 @@ pub fn HomeView(
                                     <div class="tile-icon" style="color:#fb7185">
                                         {svg_icon(IC_LAYERS, 20, "currentColor")}
                                     </div>
-                                    <span>"Combine files"</span>
+                                    <span>{tv("Combine files")}</span>
                                 </button>
 
                                 <button
@@ -479,7 +479,7 @@ pub fn HomeView(
                                     <div class="tile-icon" style="color:#f97316">
                                         {svg_icon(IC_COMPRESS, 20, "currentColor")}
                                     </div>
-                                    <span>"Compress a PDF"</span>
+                                    <span>{tv("Compress a PDF")}</span>
                                 </button>
 
                                 <button
@@ -490,7 +490,7 @@ pub fn HomeView(
                                     <div class="tile-icon" style="color:#f43f5e">
                                         {svg_icon(IC_EXPORT, 20, "currentColor")}
                                     </div>
-                                    <span>"Export PDF"</span>
+                                    <span>{tv("Export PDF")}</span>
                                 </button>
 
                                 <button
@@ -501,7 +501,7 @@ pub fn HomeView(
                                     <div class="tile-icon" style="color:#a78bfa">
                                         {svg_icon(IC_PEN, 20, "currentColor")}
                                     </div>
-                                    <span>"Fill & Sign"</span>
+                                    <span>{tv("Fill & Sign")}</span>
                                 </button>
 
                                 <button
@@ -512,7 +512,7 @@ pub fn HomeView(
                                     <div class="tile-icon" style="color:#38bdf8">
                                         {svg_icon(IC_SCISSORS, 20, "currentColor")}
                                     </div>
-                                    <span>"Organize pages"</span>
+                                    <span>{tv("Organize pages")}</span>
                                 </button>
 
                                 <button
@@ -523,7 +523,7 @@ pub fn HomeView(
                                     <div class="tile-icon" style="color:#4ade80">
                                         {svg_icon(IC_LOCK, 20, "currentColor")}
                                     </div>
-                                    <span>"Protect PDF"</span>
+                                    <span>{tv("Protect PDF")}</span>
                                 </button>
                             </div>
                         </section>
@@ -551,8 +551,8 @@ pub fn HomeView(
                                                     {render_template_wireframe(kind, accent)}
                                                 </div>
                                                 <div class="tpl-meta">
-                                                    <strong>{title}</strong>
-                                                    <span>{subtitle}</span>
+                                                    <strong>{tv(title)}</strong>
+                                                    <span>{tv(subtitle)}</span>
                                                 </div>
                                             </button>
                                         }
@@ -568,7 +568,7 @@ pub fn HomeView(
                                 <h2>
                                     {move || {
                                         if nav.get() == HomeNav::Starred {
-                                            "Starred files"
+                                            t("Starred files")
                                         } else {
                                             lang.get().recent_files()
                                         }
@@ -578,11 +578,11 @@ pub fn HomeView(
                                     {move || {
                                         let len = filtered_files.get().len();
                                         if len == 0 {
-                                            "Drag & drop any PDF into the window to open instantly".to_string()
+                                            t("Drag & drop any PDF into the window to open instantly").to_string()
                                         } else if len == 1 {
-                                            "1 document".to_string()
+                                            t("1 document").to_string()
                                         } else {
-                                            format!("{len} documents")
+                                            tp(&format!("{len} documents"))
                                         }
                                     }}
                                 </p>
@@ -600,8 +600,8 @@ pub fn HomeView(
                                     type="button"
                                     class=move || if view_mode.get() == ViewMode::List { "rail-btn active" } else { "rail-btn" }
                                     on:click=move |_| set_view_mode.set(ViewMode::List)
-                                    title="List view"
-                                    aria-label="List view"
+                                    title=tv("List view")
+                                    aria-label=tv("List view")
                                 >
                                     {svg_icon(IC_LIST, 15, "currentColor")}
                                 </button>
@@ -609,8 +609,8 @@ pub fn HomeView(
                                     type="button"
                                     class=move || if view_mode.get() == ViewMode::Grid { "rail-btn active" } else { "rail-btn" }
                                     on:click=move |_| set_view_mode.set(ViewMode::Grid)
-                                    title="Grid view"
-                                    aria-label="Grid view"
+                                    title=tv("Grid view")
+                                    aria-label=tv("Grid view")
                                 >
                                     {svg_icon(IC_GRID, 15, "currentColor")}
                                 </button>
@@ -624,16 +624,16 @@ pub fn HomeView(
 
                             if files.is_empty() {
                                 let title = if is_starred_tab {
-                                    "No starred PDFs yet"
+                                    t("No starred PDFs yet")
                                 } else if has_query {
-                                    "No matching PDFs found"
+                                    t("No matching PDFs found")
                                 } else {
-                                    "Drop a PDF file anywhere to begin"
+                                    t("Drop a PDF file anywhere to begin")
                                 };
                                 let subtitle = if is_starred_tab {
-                                    "Click the star icon on any recent document to pin it here for instant access."
+                                    t("Click the star icon on any recent document to pin it here for instant access.")
                                 } else {
-                                    "Open a local PDF with Ctrl+O, drag and drop files onto Paperbat, or try our built-in sample PDF."
+                                    t("Open a local PDF with Ctrl+O, drag and drop files onto Paperbat, or try our built-in sample PDF.")
                                 };
                                 return view! {
                                     <div class="recent-empty-drop">
@@ -649,7 +649,7 @@ pub fn HomeView(
                                                 on:click=move |_| on_open_file.run(())
                                             >
                                                 {svg_icon(IC_FOLDER, 14, "currentColor")}
-                                                <span>"Open PDF"</span>
+                                                <span>{tv("Open PDF")}</span>
                                                 <kbd>"Ctrl+O"</kbd>
                                             </button>
                                             <button
@@ -658,7 +658,7 @@ pub fn HomeView(
                                                 on:click=move |_| on_create_sample.run(())
                                             >
                                                 {svg_icon(IC_SPARKLES, 14, "currentColor")}
-                                                <span>"Try Sample PDF"</span>
+                                                <span>{tv("Try Sample PDF")}</span>
                                             </button>
                                         </div>
                                     </div>
@@ -670,8 +670,8 @@ pub fn HomeView(
                                 view! {
                                     <div class="recent-list">
                                         <div class="recent-header-row">
-                                            <span>"NAME"</span>
-                                            <span>"PAGES · SIZE · ACTIONS"</span>
+                                            <span>{tv("NAME")}</span>
+                                            <span>{tv("PAGES · SIZE · ACTIONS")}</span>
                                         </div>
                                         {files
                                             .into_iter()
@@ -679,10 +679,10 @@ pub fn HomeView(
                                                 let path_row = f.path.clone();
                                                 let path_btn = f.path.clone();
                                                 let path_star = f.path.clone();
-                                                let sub_text = format!("Opened {} · {}", f.opened_at, f.path);
+                                                let sub_text = tp(&format!("Opened {} · {}", f.opened_at, f.path));
                                                 let meta_text = format!("{}p · {}", f.pages, format_bytes(f.size_bytes));
                                                 let starred = f.starred;
-                                                let star_title = if starred { "Remove star" } else { "Star file" };
+                                                let star_title = if starred { t("Remove star") } else { t("Star file") };
                                                 view! {
                                                     <div
                                                         class="recent-row"
@@ -696,7 +696,7 @@ pub fn HomeView(
                                                                     {starred.then(|| view! {
                                                                         <span class="starred-pill">
                                                                             {svg_icon(IC_STAR, 10, "currentColor")}
-                                                                            <span>"Starred"</span>
+                                                                            <span>{tv("Starred")}</span>
                                                                         </span>
                                                                     })}
                                                                 </div>
@@ -710,7 +710,7 @@ pub fn HomeView(
                                                                 <button
                                                                     type="button"
                                                                     class="mini-btn"
-                                                                    title="Open in tab"
+                                                                    title=tv("Open in tab")
                                                                     on:click=move |ev| {
                                                                         ev.stop_propagation();
                                                                         on_open_path.run(path_btn.clone());
@@ -751,7 +751,7 @@ pub fn HomeView(
                                                 let name_title = f.name.clone();
                                                 let meta_text = format!("{}p · {}", f.pages, format_bytes(f.size_bytes));
                                                 let starred = f.starred;
-                                                let star_title = if starred { "Remove star" } else { "Star file" };
+                                                let star_title = if starred { t("Remove star") } else { t("Star file") };
                                                 view! {
                                                     <div
                                                         role="button"

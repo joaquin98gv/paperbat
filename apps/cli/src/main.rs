@@ -709,6 +709,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 &HeaderFooterConfig {
                     header_text: header,
                     footer_text: footer,
+                    page_label: None,
                     include_page_numbers: page_numbers,
                     bates_prefix: prefix,
                     bates_start: start,

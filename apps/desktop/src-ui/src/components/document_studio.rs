@@ -1,5 +1,6 @@
 use crate::components::organize_grid_view::OrganizeGridView;
 use crate::components::signature_modal::SignatureModal;
+use crate::i18n::{t, tp, tv};
 use crate::icons::*;
 use crate::tauri_api::{
     self, BookmarkItem, CompareReport, CropMargins, EditableImageBlock, EditableTextBlock,
@@ -38,19 +39,22 @@ enum StudioToolId {
     Redact,
     Sanitize,
     Text,
+    Ocr,
+    Highlight,
 }
 
 impl StudioToolId {
     fn from_name(name: &str) -> Option<Self> {
         match name {
             "summary" => Some(Self::Summary),
-            "export" => Some(Self::Export),
+            name if name.starts_with("export") => Some(Self::Export),
             "edit" => Some(Self::Edit),
             "add_text" => Some(Self::AddText),
             "insert_image" => Some(Self::InsertImage),
             "combine" => Some(Self::Combine),
-            "organize" => Some(Self::Organize),
-            "burst" => Some(Self::Burst),
+            "organize" | "insert_blank" => Some(Self::Organize),
+            "burst" | "split" => Some(Self::Burst),
+            "highlight" => Some(Self::Highlight),
             "comment" => Some(Self::Comment),
             "draw" => Some(Self::Draw),
             "sign" => Some(Self::Sign),
@@ -68,6 +72,7 @@ impl StudioToolId {
             "redact" => Some(Self::Redact),
             "sanitize" => Some(Self::Sanitize),
             "text" => Some(Self::Text),
+            "ocr" => Some(Self::Ocr),
             _ => None,
         }
     }
@@ -302,6 +307,7 @@ fn copy_to_clipboard(text: &str) -> bool {
 pub fn DocumentStudio(
     tab: Signal<OpenTab>,
     on_apply_edit: Callback<(String, String)>,
+    on_tool_opened: Callback<()>,
     on_undo: Callback<()>,
     on_redo: Callback<()>,
     on_save: Callback<()>,
@@ -365,7 +371,7 @@ pub fn DocumentStudio(
     let (compress_preset, set_compress_preset) = signal("balanced".to_string());
     let (export_format, set_export_format) = signal("docx".to_string());
     let (password_input, set_password_input) = signal(String::new());
-    let (watermark_text, set_watermark_text) = signal("CONFIDENTIAL".to_string());
+    let (watermark_text, set_watermark_text) = signal(t("CONFIDENTIAL").to_string());
     let (watermark_opacity, set_watermark_opacity) = signal::<f32>(0.2);
     let (crop_margin_pct, set_crop_margin_pct) = signal::<u32>(5);
     let (header_text, set_header_text) = signal(String::new());
@@ -383,10 +389,12 @@ pub fn DocumentStudio(
         width: 0.28,
         height: 0.09,
     });
-    let (text_draft, set_text_draft) = signal("Reviewed by Paperbat".to_string());
+    let (text_draft, set_text_draft) = signal(t("Reviewed by Paperbat").to_string());
     let (text_size, set_text_size) = signal::<f32>(14.0);
     let (text_pos, set_text_pos) = signal(NormPoint { x: 0.12, y: 0.15 });
-    let (note_comment, set_note_comment) = signal("Please double-check this section.".to_string());
+    let (redact_query, set_redact_query) = signal(String::new());
+    let (note_comment, set_note_comment) =
+        signal(t("Please double-check this section.").to_string());
     let (note_pos, set_note_pos) = signal(NormPoint { x: 0.20, y: 0.22 });
     let (stamp_index, set_stamp_index) = signal::<usize>(0);
 
@@ -428,7 +436,6 @@ pub fn DocumentStudio(
     let last_wheel_flip_ms = StoredValue::new(0.0_f64);
 
     let last_file_path = StoredValue::new(initial_tab.meta.file_path.clone());
-    let last_initial_tool = StoredValue::new((String::new(), None::<String>));
     let render_gen = StoredValue::new(0u64);
     let inspect_gen = StoredValue::new(0u64);
     let thumb_gen = StoredValue::new(0u64);
@@ -521,6 +528,32 @@ pub fn DocumentStudio(
         set_dirty_order.set(true);
     };
 
+    let run_ocr = move || {
+        let path = tab.with_untracked(|t| t.meta.file_path.clone());
+        set_busy.set(true);
+        on_status.run((
+            StatusKind::Idle,
+            "Recognizing text… this may take a while.".to_string(),
+        ));
+        wasm_bindgen_futures::spawn_local(async move {
+            match tauri_api::create_temp_output("ocr").await {
+                Ok(out) => match tauri_api::ocr_pdf(&path, "es", &out).await {
+                    Ok(r) => on_apply_edit.run((
+                        out,
+                        format!(
+                            "Recognized {} word(s) on {} page(s)",
+                            r.words,
+                            r.pages.len()
+                        ),
+                    )),
+                    Err(err) => on_status.run((StatusKind::Err, err)),
+                },
+                Err(err) => on_status.run((StatusKind::Err, err)),
+            }
+            set_busy.set(false);
+        });
+    };
+
     // Sync pages and reset caches whenever a new PDF path / snapshot arrives
     Effect::new(move |_| {
         let current = tab.get();
@@ -551,9 +584,8 @@ pub fn DocumentStudio(
         }
 
         // React to initial_tool routed from Home / AllToolsView / Command Palette
-        let tool_key = (current.id.clone(), current.initial_tool.clone());
-        if tool_key != last_initial_tool.get_value() {
-            last_initial_tool.set_value(tool_key);
+        if current.initial_tool.is_some() {
+            on_tool_opened.run(());
             if let Some(tool_name) = current.initial_tool.as_deref()
                 && let Some(tool) = StudioToolId::from_name(tool_name)
             {
@@ -587,6 +619,21 @@ pub fn DocumentStudio(
                             height: 0.075,
                         });
                     }
+                    StudioToolId::Ocr => run_ocr(),
+                    StudioToolId::Highlight => {
+                        set_quick_mode.set(QuickMode::Highlight);
+                        set_overlay_rect.set(NormalizedRect {
+                            x: 0.14,
+                            y: 0.30,
+                            width: 0.34,
+                            height: 0.05,
+                        });
+                    }
+                    StudioToolId::Export => {
+                        if let Some(format) = tool_name.strip_prefix("export_") {
+                            set_export_format.set(format.to_string());
+                        }
+                    }
                     StudioToolId::Forms => set_right_tab.set(Some(RightDrawerTab::Forms)),
                     StudioToolId::Bookmarks => set_right_tab.set(Some(RightDrawerTab::Bookmarks)),
                     StudioToolId::Preflight => set_right_tab.set(Some(RightDrawerTab::Preflight)),
@@ -609,13 +656,13 @@ pub fn DocumentStudio(
         wasm_bindgen_futures::spawn_local(async move {
             match tauri_api::render_page(&path, page_num, scale).await {
                 Ok(res) => {
-                    if render_gen.get_value() == my_gen {
+                    if render_gen.try_get_value() == Some(my_gen) {
                         set_rendered.set(Some(res));
                         set_loading_page.set(false);
                     }
                 }
                 Err(err) => {
-                    if render_gen.get_value() == my_gen {
+                    if render_gen.try_get_value() == Some(my_gen) {
                         set_loading_page.set(false);
                         on_status.run((StatusKind::Err, format!("Render failed: {err}")));
                     }
@@ -638,7 +685,7 @@ pub fn DocumentStudio(
         wasm_bindgen_futures::spawn_local(async move {
             match tauri_api::inspect_page_elements(&path, page_num).await {
                 Ok(res) => {
-                    if inspect_gen.get_value() != my_gen {
+                    if inspect_gen.try_get_value() != Some(my_gen) {
                         return;
                     }
                     let txt_n = res.text_blocks.len();
@@ -662,7 +709,8 @@ pub fn DocumentStudio(
                     }
                 }
                 Err(err) => {
-                    if inspect_gen.get_value() == my_gen && mode == QuickMode::EditContent {
+                    if inspect_gen.try_get_value() == Some(my_gen) && mode == QuickMode::EditContent
+                    {
                         on_status.run((
                             StatusKind::Err,
                             format!("Could not inspect page content: {err}"),
@@ -687,14 +735,14 @@ pub fn DocumentStudio(
 
         wasm_bindgen_futures::spawn_local(async move {
             for p in 1..=cap {
-                if thumb_gen.get_value() != my_gen {
+                if thumb_gen.try_get_value() != Some(my_gen) {
                     return;
                 }
-                if thumbnails.with_untracked(|m| m.contains_key(&p)) {
+                if thumbnails.try_with_untracked(|m| m.contains_key(&p)) != Some(false) {
                     continue;
                 }
                 if let Ok(t) = tauri_api::render_page(&path, p, 0.34).await {
-                    if thumb_gen.get_value() != my_gen {
+                    if thumb_gen.try_get_value() != Some(my_gen) {
                         return;
                     }
                     set_thumbnails.update(|m| {
@@ -1291,10 +1339,10 @@ pub fn DocumentStudio(
                     let count = hits.len();
                     if let Some(first) = hits.first() {
                         let first_page = first.page_number;
-                        let found_idx = pages.with_untracked(|list| {
+                        let found_idx = pages.try_with_untracked(|list| {
                             list.iter().position(|p| p.source_page == first_page)
                         });
-                        if let Some(idx) = found_idx {
+                        if let Some(idx) = found_idx.flatten() {
                             set_active_index.set(idx);
                         }
                         on_status
@@ -1362,7 +1410,7 @@ pub fn DocumentStudio(
                 "docx" => {
                     if let Some(out) = tauri_api::pick_save_with_ext(
                         &format!("{stem}.docx"),
-                        "Word Document",
+                        t("Word Document"),
                         "docx",
                     )
                     .await
@@ -1371,6 +1419,35 @@ pub fn DocumentStudio(
                             Some(format!(
                                 "Exported {n} page(s) to editable Word (.docx) -> {out}"
                             ))
+                        })
+                    } else {
+                        Ok(None)
+                    }
+                }
+                "xlsx" => {
+                    if let Some(out) = tauri_api::pick_save_with_ext(
+                        &format!("{stem}.xlsx"),
+                        t("Excel Workbook"),
+                        "xlsx",
+                    )
+                    .await
+                    {
+                        tauri_api::export_xlsx(&path, &out).await.map(|r| {
+                            let pages: Vec<String> =
+                                r.pages_without_text.iter().map(u32::to_string).collect();
+                            Some(if !pages.is_empty() {
+                                format!(
+                                    "Exported to Excel; page(s) {} have no text: recognize it first (OCR) -> {out}",
+                                    pages.join(", ")
+                                )
+                            } else if r.tables == 0 {
+                                format!("Exported the text to Excel: no tables were found -> {out}")
+                            } else {
+                                format!(
+                                    "Exported {} table(s), {} row(s) to Excel -> {out}",
+                                    r.tables, r.rows
+                                )
+                            })
                         })
                     } else {
                         Ok(None)
@@ -1390,7 +1467,7 @@ pub fn DocumentStudio(
                 "html" => {
                     if let Some(out) = tauri_api::pick_save_with_ext(
                         &format!("{stem}.html"),
-                        "HTML Document",
+                        t("HTML Document"),
                         "html",
                     )
                     .await
@@ -1670,9 +1747,9 @@ pub fn DocumentStudio(
         };
         let bold = edit_block_bold.get_untracked();
         let label = if delete_block {
-            "Deleted text from PDF"
+            t("Deleted text from PDF")
         } else {
-            "Edited text directly inside PDF"
+            t("Edited text directly inside PDF")
         };
         set_busy.set(true);
         wasm_bindgen_futures::spawn_local(async move {
@@ -1829,7 +1906,7 @@ pub fn DocumentStudio(
                             tauri_api::add_sticky_note(
                                 &path,
                                 page,
-                                "Paperbat User",
+                                t("Paperbat User"),
                                 &comment,
                                 npos.x,
                                 npos.y,
@@ -1860,7 +1937,7 @@ pub fn DocumentStudio(
                             tauri_api::add_stamp(
                                 &path,
                                 page,
-                                preset.label,
+                                t(preset.label),
                                 rect,
                                 preset.color,
                                 &out,
@@ -1893,6 +1970,54 @@ pub fn DocumentStudio(
             match tauri_api::create_temp_output("sanitize").await {
                 Ok(out) => match tauri_api::sanitize_metadata(&path, &out).await {
                     Ok(_) => on_apply_edit.run((out, "Sanitized hidden metadata".to_string())),
+                    Err(err) => on_status.run((StatusKind::Err, err)),
+                },
+                Err(err) => on_status.run((StatusKind::Err, err)),
+            }
+            set_busy.set(false);
+        });
+    };
+
+    let handle_redact_text = move |_| {
+        let query = redact_query.get_untracked().trim().to_string();
+        if query.is_empty() {
+            return;
+        }
+        let path = tab.with_untracked(|t| t.meta.file_path.clone());
+        set_busy.set(true);
+        wasm_bindgen_futures::spawn_local(async move {
+            match tauri_api::create_temp_output("redact").await {
+                Ok(out) => match tauri_api::redact_text(&path, &[query], &out).await {
+                    Ok(r) => {
+                        let n = r.matches + r.other_copies;
+                        let unread = r.pages_without_text.iter().map(u32::to_string);
+                        let pages = unread.collect::<Vec<_>>().join(", ");
+                        if n == 0 {
+                            let text = if pages.is_empty() {
+                                "The text was not found in the document".to_string()
+                            } else {
+                                format!(
+                                    "The text was not found. NOT searched, they have no text: page(s) {pages}. Use Recognize Text (OCR)"
+                                )
+                            };
+                            on_status.run((StatusKind::Err, text));
+                        } else {
+                            let text = if !pages.is_empty() {
+                                format!(
+                                    "Redacted {n} occurrence(s). NOT searched, they have no text: page(s) {pages}. Use Recognize Text (OCR)"
+                                )
+                            } else if r.has_attachments {
+                                format!(
+                                    "Redacted {n} occurrence(s). The attached files were NOT searched"
+                                )
+                            } else {
+                                format!("Redacted {n} occurrence(s) of the text")
+                            };
+                            set_redact_query.set(String::new());
+                            set_quick_mode.set(QuickMode::Select);
+                            on_apply_edit.run((out, text));
+                        }
+                    }
                     Err(err) => on_status.run((StatusKind::Err, err)),
                 },
                 Err(err) => on_status.run((StatusKind::Err, err)),
@@ -1941,6 +2066,7 @@ pub fn DocumentStudio(
             bates_prefix: (!bates.trim().is_empty()).then(|| bates.trim().to_string()),
             bates_start: 1,
             font_size: 9.5,
+            page_label: Some(t("Page {page} of {total}").to_string()),
         };
         set_busy.set(true);
         wasm_bindgen_futures::spawn_local(async move {
@@ -2034,7 +2160,7 @@ pub fn DocumentStudio(
                             set_active_tool.set(None);
                         }
                     >
-                        "All tools"
+                        {tv("All tools")}
                     </button>
                     <button
                         type="button"
@@ -2052,7 +2178,7 @@ pub fn DocumentStudio(
                             activate_mode(QuickMode::EditContent);
                         }
                     >
-                        "Edit"
+                        {tv("Edit")}
                     </button>
                     <button
                         type="button"
@@ -2062,7 +2188,7 @@ pub fn DocumentStudio(
                             set_active_tool.set(Some(StudioToolId::Export));
                         }
                     >
-                        "Convert"
+                        {tv("Convert")}
                     </button>
                     <button
                         type="button"
@@ -2079,14 +2205,14 @@ pub fn DocumentStudio(
                             activate_mode(QuickMode::Sign);
                         }
                     >
-                        "E-Sign"
+                        {tv("E-Sign")}
                     </button>
                     <button
                         type="button"
                         class=move || if organize_grid_open.get() { "subbar-tab active" } else { "subbar-tab" }
                         on:click=move |_| set_organize_grid_open.set(true)
                     >
-                        "Organize"
+                        {tv("Organize")}
                     </button>
                 </div>
 
@@ -2097,7 +2223,7 @@ pub fn DocumentStudio(
                             node_ref=search_input_ref
                             prop:value=move || search_query.get()
                             on:input=move |ev| set_search_query.set(event_target_value(&ev))
-                            placeholder="Find text (Ctrl+F)"
+                            placeholder=tv("Find text (Ctrl+F)")
                         />
                     </form>
 
@@ -2105,7 +2231,7 @@ pub fn DocumentStudio(
                         type="button"
                         class="rail-btn"
                         disabled=move || tab.with(|t| t.undo_stack.is_empty()) || busy.get()
-                        title="Undo (Ctrl+Z)"
+                        title=tv("Undo (Ctrl+Z)")
                         on:click=move |_| on_undo.run(())
                     >
                         {svg_icon(IC_UNDO, 15, "currentColor")}
@@ -2114,7 +2240,7 @@ pub fn DocumentStudio(
                         type="button"
                         class="rail-btn"
                         disabled=move || tab.with(|t| t.redo_stack.is_empty()) || busy.get()
-                        title="Redo (Ctrl+Y)"
+                        title=tv("Redo (Ctrl+Y)")
                         on:click=move |_| on_redo.run(())
                     >
                         {svg_icon(IC_REDO, 15, "currentColor")}
@@ -2128,7 +2254,7 @@ pub fn DocumentStudio(
                             on:click=move |_| handle_save_organized_live()
                         >
                             {svg_icon(IC_CHECK, 13, "currentColor")}
-                            " Apply Page Order"
+                            {tv(" Apply Page Order")}
                         </button>
                     </Show>
 
@@ -2137,24 +2263,24 @@ pub fn DocumentStudio(
                         class=move || if tab.with(|t| t.dirty) { "btn btn-primary" } else { "btn" }
                         disabled=move || busy.get()
                         on:click=move |_| on_save.run(())
-                        title="Save to file (Ctrl+S)"
+                        title=tv("Save to file (Ctrl+S)")
                     >
                         {svg_icon(IC_SAVE, 13, "currentColor")}
-                        {move || if tab.with(|t| t.dirty) { " Save*" } else { " Save" }}
+                        {move || if tab.with(|t| t.dirty) { t(" Save*") } else { t(" Save") }}
                     </button>
                     <button
                         type="button"
                         class="rail-btn"
                         disabled=move || busy.get()
                         on:click=move |_| on_save_as.run(())
-                        title="Save As… (Ctrl+Shift+S)"
+                        title=tv("Save As… (Ctrl+Shift+S)")
                     >
                         {svg_icon(IC_DOWNLOAD, 15, "currentColor")}
                     </button>
                     <button
                         type="button"
                         class="rail-btn"
-                        title="Print (Ctrl+P)"
+                        title=tv("Print (Ctrl+P)")
                         on:click=move |_| {
                             if let Some(w) = web_sys::window() {
                                 let _ = w.print();
@@ -2170,7 +2296,7 @@ pub fn DocumentStudio(
                         on:click=move |_| set_right_tab.set(Some(RightDrawerTab::Summary))
                     >
                         {svg_icon(IC_SPARKLES, 13, "currentColor")}
-                        " Quick Summary"
+                        {tv(" Quick Summary")}
                     </button>
                 </div>
             </div>
@@ -2184,7 +2310,7 @@ pub fn DocumentStudio(
                         style=move || format!("width:{}px", left_drawer_w.get().round() as i32)
                     >
                         <div class="drawer-header">
-                            <span>"All tools"</span>
+                            <span>{tv("All tools")}</span>
                             <button
                                 type="button"
                                 class="mini-btn"
@@ -2203,7 +2329,7 @@ pub fn DocumentStudio(
                                     on:click=move |_| set_right_tab.set(Some(RightDrawerTab::Summary))
                                 >
                                     {svg_icon(IC_SPARKLES, 16, "#c084fc")}
-                                    " Document Summary"
+                                    {tv(" Document Summary")}
                                 </button>
                                 <button
                                     type="button"
@@ -2211,7 +2337,7 @@ pub fn DocumentStudio(
                                     on:click=move |_| set_active_tool.set(Some(StudioToolId::Export))
                                 >
                                     {svg_icon(IC_EXPORT, 16, "#f43f5e")}
-                                    " Export (Word / MD / PNG)"
+                                    {tv(" Export (Word / MD / PNG)")}
                                 </button>
                                 <button
                                     type="button"
@@ -2228,7 +2354,7 @@ pub fn DocumentStudio(
                                     }
                                 >
                                     {svg_icon(IC_EDIT, 16, "#38bdf8")}
-                                    " Edit PDF (Text & Images)"
+                                    {tv(" Edit PDF (Text & Images)")}
                                 </button>
                                 <button
                                     type="button"
@@ -2236,7 +2362,7 @@ pub fn DocumentStudio(
                                     on:click=handle_start_insert_image
                                 >
                                     {svg_icon(IC_IMAGE, 16, "#34d399")}
-                                    " Insert Image onto Page"
+                                    {tv(" Insert Image onto Page")}
                                 </button>
                                 <button
                                     type="button"
@@ -2244,7 +2370,7 @@ pub fn DocumentStudio(
                                     on:click=handle_images_to_pdf
                                 >
                                     {svg_icon(IC_PLUS, 16, "#fb7185")}
-                                    " Create PDF from Images"
+                                    {tv(" Create PDF from Images")}
                                 </button>
                                 <button
                                     type="button"
@@ -2252,7 +2378,7 @@ pub fn DocumentStudio(
                                     on:click=handle_merge
                                 >
                                     {svg_icon(IC_LAYERS, 16, "#f97316")}
-                                    " Combine files (Merge)"
+                                    {tv(" Combine files (Merge)")}
                                 </button>
                                 <button
                                     type="button"
@@ -2263,7 +2389,7 @@ pub fn DocumentStudio(
                                     }
                                 >
                                     {svg_icon(IC_GRID, 16, "#60a5fa")}
-                                    " Organize Pages Grid"
+                                    {tv(" Organize Pages Grid")}
                                 </button>
                                 <button
                                     type="button"
@@ -2271,7 +2397,7 @@ pub fn DocumentStudio(
                                     on:click=move |_| handle_insert_blank_page(current_source_page.get_untracked())
                                 >
                                     {svg_icon(IC_FILE, 16, "#38bdf8")}
-                                    " Insert Blank Page"
+                                    {tv(" Insert Blank Page")}
                                 </button>
                             </>
 
@@ -2283,7 +2409,7 @@ pub fn DocumentStudio(
                                     on:click=move |_| set_active_tool.set(Some(StudioToolId::Burst))
                                 >
                                     {svg_icon(IC_SCISSORS, 16, "#fb923c")}
-                                    " Split / Burst Chunks"
+                                    {tv(" Split / Burst Chunks")}
                                 </button>
                                 <button
                                     type="button"
@@ -2291,7 +2417,7 @@ pub fn DocumentStudio(
                                     on:click=move |_| activate_mode(QuickMode::Comment)
                                 >
                                     {svg_icon(IC_COMMENT, 16, "#facc15")}
-                                    " Add Comment (Sticky Note)"
+                                    {tv(" Add Comment (Sticky Note)")}
                                 </button>
                                 <button
                                     type="button"
@@ -2299,7 +2425,7 @@ pub fn DocumentStudio(
                                     on:click=move |_| activate_mode(QuickMode::Draw)
                                 >
                                     {svg_icon(IC_PEN, 16, "#fb7185")}
-                                    " Freehand Draw (Ink)"
+                                    {tv(" Freehand Draw (Ink)")}
                                 </button>
                                 <button
                                     type="button"
@@ -2310,7 +2436,7 @@ pub fn DocumentStudio(
                                     }
                                 >
                                     {svg_icon(IC_PEN, 16, "#a78bfa")}
-                                    " Fill & Sign"
+                                    {tv(" Fill & Sign")}
                                 </button>
                                 <button
                                     type="button"
@@ -2318,7 +2444,7 @@ pub fn DocumentStudio(
                                     on:click=move |_| set_right_tab.set(Some(RightDrawerTab::Forms))
                                 >
                                     {svg_icon(IC_CLIPBOARD, 16, "#22d3ee")}
-                                    " Fill PDF Forms"
+                                    {tv(" Fill PDF Forms")}
                                 </button>
                                 <button
                                     type="button"
@@ -2326,7 +2452,7 @@ pub fn DocumentStudio(
                                     on:click=move |_| set_active_tool.set(Some(StudioToolId::Compress))
                                 >
                                     {svg_icon(IC_COMPRESS, 16, "#fb923c")}
-                                    " Compress a PDF"
+                                    {tv(" Compress a PDF")}
                                 </button>
                                 <button
                                     type="button"
@@ -2334,7 +2460,7 @@ pub fn DocumentStudio(
                                     on:click=move |_| set_active_tool.set(Some(StudioToolId::Crop))
                                 >
                                     {svg_icon(IC_CROP, 16, "#34d399")}
-                                    " Crop pages"
+                                    {tv(" Crop pages")}
                                 </button>
                                 <button
                                     type="button"
@@ -2342,7 +2468,7 @@ pub fn DocumentStudio(
                                     on:click=move |_| set_active_tool.set(Some(StudioToolId::Bates))
                                 >
                                     {svg_icon(IC_HASH, 16, "#818cf8")}
-                                    " Headers, Footers & Bates"
+                                    {tv(" Headers, Footers & Bates")}
                                 </button>
                             </>
 
@@ -2357,7 +2483,7 @@ pub fn DocumentStudio(
                                     }
                                 >
                                     {svg_icon(IC_STAMP, 16, "#4ade80")}
-                                    " Add a Stamp"
+                                    {tv(" Add a Stamp")}
                                 </button>
                                 <button
                                     type="button"
@@ -2365,7 +2491,7 @@ pub fn DocumentStudio(
                                     on:click=move |_| set_active_tool.set(Some(StudioToolId::Watermark))
                                 >
                                     {svg_icon(IC_DROPLET, 16, "#2dd4bf")}
-                                    " Add Watermark"
+                                    {tv(" Add Watermark")}
                                 </button>
                                 <button
                                     type="button"
@@ -2373,7 +2499,7 @@ pub fn DocumentStudio(
                                     on:click=handle_compare
                                 >
                                     {svg_icon(IC_COMPARE, 16, "#f472b6")}
-                                    " Compare files (Visual Diff)"
+                                    {tv(" Compare files (Visual Diff)")}
                                 </button>
                                 <button
                                     type="button"
@@ -2381,7 +2507,7 @@ pub fn DocumentStudio(
                                     on:click=move |_| set_right_tab.set(Some(RightDrawerTab::Preflight))
                                 >
                                     {svg_icon(IC_SHIELD, 16, "#4ade80")}
-                                    " Preflight Print Audit"
+                                    {tv(" Preflight Print Audit")}
                                 </button>
                                 <button
                                     type="button"
@@ -2389,7 +2515,7 @@ pub fn DocumentStudio(
                                     on:click=move |_| set_active_tool.set(Some(StudioToolId::Protect))
                                 >
                                     {svg_icon(IC_LOCK, 16, "#facc15")}
-                                    " Protect a PDF (AES-256)"
+                                    {tv(" Protect a PDF (AES-256)")}
                                 </button>
                                 <button
                                     type="button"
@@ -2397,7 +2523,7 @@ pub fn DocumentStudio(
                                     on:click=move |_| set_active_tool.set(Some(StudioToolId::Unlock))
                                 >
                                     {svg_icon(IC_UNLOCK, 16, "#94a3b8")}
-                                    " Unlock a PDF"
+                                    {tv(" Unlock a PDF")}
                                 </button>
                                 <button
                                     type="button"
@@ -2408,7 +2534,7 @@ pub fn DocumentStudio(
                                     }
                                 >
                                     {svg_icon(IC_EYE_OFF, 16, "#ef4444")}
-                                    " Redact permanently"
+                                    {tv(" Redact permanently")}
                                 </button>
                                 <button
                                     type="button"
@@ -2416,7 +2542,16 @@ pub fn DocumentStudio(
                                     on:click=handle_sanitize
                                 >
                                     {svg_icon(IC_SHIELD, 16, "#f87171")}
-                                    " Sanitize Hidden Metadata"
+                                    {tv(" Sanitize Hidden Metadata")}
+                                </button>
+                                <button
+                                    type="button"
+                                    class="tool-row"
+                                    disabled=move || busy.get()
+                                    on:click=move |_| run_ocr()
+                                >
+                                    {svg_icon(IC_SCAN, 16, "#38bdf8")}
+                                    {tv(" Recognize Text (OCR)")}
                                 </button>
                                 <button
                                     type="button"
@@ -2424,7 +2559,7 @@ pub fn DocumentStudio(
                                     on:click=handle_extract_text
                                 >
                                     {svg_icon(IC_FILE, 16, "#c084fc")}
-                                    " Extract All Text"
+                                    {tv(" Extract All Text")}
                                 </button>
                             </>
                         </div>
@@ -2434,10 +2569,10 @@ pub fn DocumentStudio(
                             Some(StudioToolId::Edit) => view! {
                                 <div class="tool-config-box">
                                     <div style="font-size:12px;color:var(--blue);font-weight:600">
-                                        "In-Place PDF Editor"
+                                        {tv("In-Place PDF Editor")}
                                     </div>
                                     <p style="font-size:11.5px;color:var(--text-muted);line-height:1.4">
-                                        "Click any blue text box or violet image box on the page to edit or delete directly."
+                                        {tv("Click any blue text box or violet image box on the page to edit or delete directly.")}
                                     </p>
                                     <button
                                         type="button"
@@ -2445,22 +2580,22 @@ pub fn DocumentStudio(
                                         on:click=move |_| activate_mode(QuickMode::Text)
                                     >
                                         {svg_icon(IC_TYPE, 13, "currentColor")}
-                                        " Add New Text Box"
+                                        {tv(" Add New Text Box")}
                                     </button>
                                     <div style="border-top:1px solid var(--border);padding-top:8px">
-                                        <label>"Find & Replace Across PDF"</label>
+                                        <label>{tv("Find & Replace Across PDF")}</label>
                                         <input
                                             class="input"
                                             prop:value=move || find_text_val.get()
                                             on:input=move |ev| set_find_text_val.set(event_target_value(&ev))
-                                            placeholder="Find existing text…"
+                                            placeholder=tv("Find existing text…")
                                             style="margin-bottom:6px"
                                         />
                                         <input
                                             class="input"
                                             prop:value=move || replace_text_val.get()
                                             on:input=move |ev| set_replace_text_val.set(event_target_value(&ev))
-                                            placeholder="Replace with…"
+                                            placeholder=tv("Replace with…")
                                         />
                                     </div>
                                     <button
@@ -2469,7 +2604,7 @@ pub fn DocumentStudio(
                                         disabled=move || busy.get() || find_text_val.get().trim().is_empty()
                                         on:click=handle_find_replace
                                     >
-                                        "Replace All Live"
+                                        {tv("Replace All Live")}
                                     </button>
                                 </div>
                             }.into_any(),
@@ -2477,17 +2612,18 @@ pub fn DocumentStudio(
                             Some(StudioToolId::Export) => view! {
                                 <div class="tool-config-box">
                                     <div>
-                                        <label>"Export Format"</label>
+                                        <label>{tv("Export Format")}</label>
                                         <select
                                             class="select"
                                             prop:value=move || export_format.get()
                                             on:change=move |ev| set_export_format.set(event_target_value(&ev))
                                         >
-                                            <option value="docx">"Microsoft Word (.docx)"</option>
+                                            <option value="docx">{tv("Microsoft Word (.docx)")}</option>
+                                            <option value="xlsx">{tv("Microsoft Excel (.xlsx, tables)")}</option>
                                             <option value="md">"Markdown (.md)"</option>
-                                            <option value="html">"Standalone Web Page (.html)"</option>
-                                            <option value="png">"PNG Images (150 DPI)"</option>
-                                            <option value="jpeg">"JPEG Images (150 DPI)"</option>
+                                            <option value="html">{tv("Standalone Web Page (.html)")}</option>
+                                            <option value="png">{tv("PNG Images (150 DPI)")}</option>
+                                            <option value="jpeg">{tv("JPEG Images (150 DPI)")}</option>
                                         </select>
                                     </div>
                                     <button
@@ -2496,7 +2632,7 @@ pub fn DocumentStudio(
                                         disabled=move || busy.get()
                                         on:click=handle_export
                                     >
-                                        "Export Now…"
+                                        {tv("Export Now…")}
                                     </button>
                                 </div>
                             }.into_any(),
@@ -2504,15 +2640,15 @@ pub fn DocumentStudio(
                             Some(StudioToolId::Compress) => view! {
                                 <div class="tool-config-box">
                                     <div>
-                                        <label>"Compression Level"</label>
+                                        <label>{tv("Compression Level")}</label>
                                         <select
                                             class="select"
                                             prop:value=move || compress_preset.get()
                                             on:change=move |ev| set_compress_preset.set(event_target_value(&ev))
                                         >
-                                            <option value="light">"Light (85% JPEG, 2400px)"</option>
-                                            <option value="balanced">"Balanced (68% JPEG, 1600px)"</option>
-                                            <option value="extreme">"Extreme (45% JPEG, 1100px)"</option>
+                                            <option value="light">{tv("Light (85% JPEG, 2400px)")}</option>
+                                            <option value="balanced">{tv("Balanced (68% JPEG, 1600px)")}</option>
+                                            <option value="extreme">{tv("Extreme (45% JPEG, 1100px)")}</option>
                                         </select>
                                     </div>
                                     <button
@@ -2521,7 +2657,7 @@ pub fn DocumentStudio(
                                         disabled=move || busy.get()
                                         on:click=handle_compress
                                     >
-                                        "Compress & Save…"
+                                        {tv("Compress & Save…")}
                                     </button>
                                 </div>
                             }.into_any(),
@@ -2529,7 +2665,7 @@ pub fn DocumentStudio(
                             Some(StudioToolId::Organize) | Some(StudioToolId::Burst) => view! {
                                 <div class="tool-config-box">
                                     <div>
-                                        <label>"Extract Page Ranges"</label>
+                                        <label>{tv("Extract Page Ranges")}</label>
                                         <input
                                             class="input"
                                             prop:value=move || split_spec.get()
@@ -2544,10 +2680,10 @@ pub fn DocumentStudio(
                                         on:click=handle_split
                                     >
                                         {svg_icon(IC_SCISSORS, 13, "currentColor")}
-                                        " Extract Range…"
+                                        {tv(" Extract Range…")}
                                     </button>
                                     <div style="border-top:1px solid var(--border);padding-top:8px">
-                                        <label>"Burst Into Chunks (Pages per file)"</label>
+                                        <label>{tv("Burst Into Chunks (Pages per file)")}</label>
                                         <input
                                             type="number"
                                             class="input"
@@ -2567,7 +2703,7 @@ pub fn DocumentStudio(
                                         disabled=move || busy.get()
                                         on:click=handle_burst
                                     >
-                                        "Burst to Folder…"
+                                        {tv("Burst to Folder…")}
                                     </button>
                                 </div>
                             }.into_any(),
@@ -2575,7 +2711,7 @@ pub fn DocumentStudio(
                             Some(StudioToolId::Crop) => view! {
                                 <div class="tool-config-box">
                                     <div>
-                                        <label>{move || format!("Trim All Margins ({}%)", crop_margin_pct.get())}</label>
+                                        <label>{move || tp(&format!("Trim All Margins ({}%)", crop_margin_pct.get()))}</label>
                                         <input
                                             type="range"
                                             min="1"
@@ -2595,7 +2731,7 @@ pub fn DocumentStudio(
                                         disabled=move || busy.get()
                                         on:click=handle_crop
                                     >
-                                        "Apply Crop Live"
+                                        {tv("Apply Crop Live")}
                                     </button>
                                 </div>
                             }.into_any(),
@@ -2603,25 +2739,25 @@ pub fn DocumentStudio(
                             Some(StudioToolId::Bates) => view! {
                                 <div class="tool-config-box">
                                     <div>
-                                        <label>"Header Text"</label>
+                                        <label>{tv("Header Text")}</label>
                                         <input
                                             class="input"
                                             prop:value=move || header_text.get()
                                             on:input=move |ev| set_header_text.set(event_target_value(&ev))
-                                            placeholder="Company / Case Title"
+                                            placeholder=tv("Company / Case Title")
                                         />
                                     </div>
                                     <div>
-                                        <label>"Footer Text"</label>
+                                        <label>{tv("Footer Text")}</label>
                                         <input
                                             class="input"
                                             prop:value=move || footer_text.get()
                                             on:input=move |ev| set_footer_text.set(event_target_value(&ev))
-                                            placeholder="Confidential"
+                                            placeholder=tv("Confidential")
                                         />
                                     </div>
                                     <div>
-                                        <label>"Bates Prefix"</label>
+                                        <label>{tv("Bates Prefix")}</label>
                                         <input
                                             class="input"
                                             prop:value=move || bates_prefix.get()
@@ -2635,7 +2771,7 @@ pub fn DocumentStudio(
                                             prop:checked=move || include_page_nums.get()
                                             on:change=move |ev| set_include_page_nums.set(event_target_checked(&ev))
                                         />
-                                        "Include \"Page N of M\""
+                                        {tv("Include \"Page N of M\"")}
                                     </label>
                                     <button
                                         type="button"
@@ -2643,7 +2779,7 @@ pub fn DocumentStudio(
                                         disabled=move || busy.get()
                                         on:click=handle_bates
                                     >
-                                        "Apply Live"
+                                        {tv("Apply Live")}
                                     </button>
                                 </div>
                             }.into_any(),
@@ -2651,7 +2787,7 @@ pub fn DocumentStudio(
                             Some(StudioToolId::Watermark) => view! {
                                 <div class="tool-config-box">
                                     <div>
-                                        <label>"Watermark Text"</label>
+                                        <label>{tv("Watermark Text")}</label>
                                         <input
                                             class="input"
                                             prop:value=move || watermark_text.get()
@@ -2659,7 +2795,7 @@ pub fn DocumentStudio(
                                         />
                                     </div>
                                     <div>
-                                        <label>{move || format!("Opacity ({}%)", (watermark_opacity.get() * 100.0).round() as u32)}</label>
+                                        <label>{move || tp(&format!("Opacity ({}%)", (watermark_opacity.get() * 100.0).round() as u32))}</label>
                                         <input
                                             type="range"
                                             min="0.08"
@@ -2680,7 +2816,7 @@ pub fn DocumentStudio(
                                         disabled=move || busy.get()
                                         on:click=handle_watermark
                                     >
-                                        "Apply Watermark Live"
+                                        {tv("Apply Watermark Live")}
                                     </button>
                                 </div>
                             }.into_any(),
@@ -2690,9 +2826,9 @@ pub fn DocumentStudio(
                                     <div>
                                         <label>
                                             {move || if active_tool.get() == Some(StudioToolId::Protect) {
-                                                "New AES-256 Password"
+                                                t("New AES-256 Password")
                                             } else {
-                                                "Current PDF Password"
+                                                t("Current PDF Password")
                                             }}
                                         </label>
                                         <input
@@ -2700,7 +2836,7 @@ pub fn DocumentStudio(
                                             class="input"
                                             prop:value=move || password_input.get()
                                             on:input=move |ev| set_password_input.set(event_target_value(&ev))
-                                            placeholder="Enter password…"
+                                            placeholder=tv("Enter password…")
                                         />
                                     </div>
                                     <button
@@ -2710,9 +2846,9 @@ pub fn DocumentStudio(
                                         on:click=handle_protect_or_unlock
                                     >
                                         {move || if active_tool.get() == Some(StudioToolId::Protect) {
-                                            "Encrypt & Save…"
+                                            t("Encrypt & Save…")
                                         } else {
-                                            "Unlock & Save…"
+                                            t("Unlock & Save…")
                                         }}
                                     </button>
                                 </div>
@@ -2723,7 +2859,7 @@ pub fn DocumentStudio(
                     </aside>
                     <div
                         class=move || if resizing_left.get() { "sidebar-resizer dragging" } else { "sidebar-resizer" }
-                        title="Drag to resize sidebar · Double-click to reset"
+                        title=tv("Drag to resize sidebar · Double-click to reset")
                         on:dblclick=move |_| {
                             set_left_drawer_w.set(252.0);
                             tauri_api::storage_set("paperbat.studio.left_w", "252");
@@ -2765,7 +2901,7 @@ pub fn DocumentStudio(
                         <button
                             type="button"
                             class=move || if quick_mode.get() == QuickMode::Select { "quick-tool-btn active" } else { "quick-tool-btn" }
-                            title="Select / View (V or Esc)"
+                            title=tv("Select / View (V or Esc)")
                             on:click=move |_| set_quick_mode.set(QuickMode::Select)
                         >
                             {svg_icon(IC_POINTER, 16, "currentColor")}
@@ -2773,7 +2909,7 @@ pub fn DocumentStudio(
                         <button
                             type="button"
                             class=move || if quick_mode.get() == QuickMode::Hand { "quick-tool-btn active" } else { "quick-tool-btn" }
-                            title="Hand Pan Tool (H) — Drag to scroll"
+                            title=tv("Hand Pan Tool (H) — Drag to scroll")
                             on:click=move |_| set_quick_mode.set(QuickMode::Hand)
                         >
                             {svg_icon(IC_HAND, 16, "currentColor")}
@@ -2781,7 +2917,7 @@ pub fn DocumentStudio(
                         <button
                             type="button"
                             class=move || if quick_mode.get() == QuickMode::EditContent { "quick-tool-btn active" } else { "quick-tool-btn" }
-                            title="Edit Existing Text & Images (E)"
+                            title=tv("Edit Existing Text & Images (E)")
                             on:click=move |_| activate_mode(QuickMode::EditContent)
                         >
                             {svg_icon(IC_EDIT, 16, "currentColor")}
@@ -2789,7 +2925,7 @@ pub fn DocumentStudio(
                         <button
                             type="button"
                             class=move || if quick_mode.get() == QuickMode::Comment { "quick-tool-btn active" } else { "quick-tool-btn" }
-                            title="Sticky Note Comment (S)"
+                            title=tv("Sticky Note Comment (S)")
                             on:click=move |_| activate_mode(QuickMode::Comment)
                         >
                             {svg_icon(IC_COMMENT, 16, "currentColor")}
@@ -2797,7 +2933,7 @@ pub fn DocumentStudio(
                         <button
                             type="button"
                             class=move || if quick_mode.get() == QuickMode::Highlight { "quick-tool-btn active" } else { "quick-tool-btn" }
-                            title="Highlight Region (U)"
+                            title=tv("Highlight Region (U)")
                             on:click=move |_| activate_mode(QuickMode::Highlight)
                         >
                             {svg_icon(IC_HIGHLIGHT, 16, "currentColor")}
@@ -2805,7 +2941,7 @@ pub fn DocumentStudio(
                         <button
                             type="button"
                             class=move || if quick_mode.get() == QuickMode::Draw { "quick-tool-btn active" } else { "quick-tool-btn" }
-                            title="Freehand Ink Draw (D)"
+                            title=tv("Freehand Ink Draw (D)")
                             on:click=move |_| activate_mode(QuickMode::Draw)
                         >
                             {svg_icon(IC_PEN, 16, "currentColor")}
@@ -2813,7 +2949,7 @@ pub fn DocumentStudio(
                         <button
                             type="button"
                             class=move || if quick_mode.get() == QuickMode::Text { "quick-tool-btn active" } else { "quick-tool-btn" }
-                            title="Add New Text (T)"
+                            title=tv("Add New Text (T)")
                             on:click=move |_| activate_mode(QuickMode::Text)
                         >
                             {svg_icon(IC_TYPE, 16, "currentColor")}
@@ -2821,7 +2957,7 @@ pub fn DocumentStudio(
                         <button
                             type="button"
                             class=move || if quick_mode.get() == QuickMode::Sign { "quick-tool-btn active" } else { "quick-tool-btn" }
-                            title="Fill & Sign"
+                            title=tv("Fill & Sign")
                             on:click=move |_| activate_mode(QuickMode::Sign)
                         >
                             {svg_icon(IC_PEN, 16, "#a78bfa")}
@@ -2829,7 +2965,7 @@ pub fn DocumentStudio(
                         <button
                             type="button"
                             class=move || if quick_mode.get() == QuickMode::Stamp { "quick-tool-btn active" } else { "quick-tool-btn" }
-                            title="Add Stamp"
+                            title=tv("Add Stamp")
                             on:click=move |_| activate_mode(QuickMode::Stamp)
                         >
                             {svg_icon(IC_STAMP, 16, "currentColor")}
@@ -2837,7 +2973,7 @@ pub fn DocumentStudio(
                         <button
                             type="button"
                             class=move || if quick_mode.get() == QuickMode::Redact { "quick-tool-btn active" } else { "quick-tool-btn" }
-                            title="Permanent Black Redact"
+                            title=tv("Permanent Black Redact")
                             on:click=move |_| activate_mode(QuickMode::Redact)
                         >
                             {svg_icon(IC_EYE_OFF, 16, "currentColor")}
@@ -2854,7 +2990,7 @@ pub fn DocumentStudio(
                                         view! {
                                             <>
                                                 <span style="color:#c084fc;font-weight:600">
-                                                    {format!("Selected Image ({xname}):")}
+                                                    {tp(&format!("Selected Image ({xname}):"))}
                                                 </span>
                                                 <button
                                                     type="button"
@@ -2862,7 +2998,7 @@ pub fn DocumentStudio(
                                                     disabled=move || busy.get()
                                                     on:click=handle_replace_image
                                                 >
-                                                    "Replace Image…"
+                                                    {tv("Replace Image…")}
                                                 </button>
                                                 <button
                                                     type="button"
@@ -2871,15 +3007,15 @@ pub fn DocumentStudio(
                                                     on:click=handle_delete_image
                                                 >
                                                     {svg_icon(IC_TRASH, 13, "currentColor")}
-                                                    " Delete Image"
+                                                    {tv(" Delete Image")}
                                                 </button>
                                             </>
                                         }.into_any()
                                     } else {
                                         view! {
                                             <span>
-                                                <strong>"In-Place Edit Mode:"</strong>
-                                                " Click any blue text box or violet image box on the page to edit live (edits are instant & undoable with "
+                                                <strong>{tv("In-Place Edit Mode:")}</strong>
+                                                {tv(" Click any blue text box or violet image box on the page to edit live (edits are instant & undoable with ")}
                                                 <kbd>"Ctrl+Z"</kbd>
                                                 ")."
                                             </span>
@@ -2888,7 +3024,7 @@ pub fn DocumentStudio(
                                 }
                                 QuickMode::Text => view! {
                                     <>
-                                        <span>"Click page to place text:"</span>
+                                        <span>{tv("Click page to place text:")}</span>
                                         <input
                                             class="input"
                                             style="width:200px"
@@ -2912,7 +3048,7 @@ pub fn DocumentStudio(
                                 }.into_any(),
                                 QuickMode::Comment => view! {
                                     <>
-                                        <span>"Click page to drop sticky note:"</span>
+                                        <span>{tv("Click page to drop sticky note:")}</span>
                                         <input
                                             class="input"
                                             style="width:240px"
@@ -2923,7 +3059,7 @@ pub fn DocumentStudio(
                                 }.into_any(),
                                 QuickMode::Draw => view! {
                                     <>
-                                        <span>{move || format!("Draw directly on page ({} strokes):", ink_strokes.with(Vec::len))}</span>
+                                        <span>{move || tp(&format!("Draw directly on page ({} strokes):", ink_strokes.with(Vec::len)))}</span>
                                         {TEXT_COLORS.iter().copied().map(|c| {
                                             view! {
                                                 <button
@@ -2942,24 +3078,41 @@ pub fn DocumentStudio(
                                             class="btn"
                                             on:click=move |_| set_ink_strokes.set(Vec::new())
                                         >
-                                            "Clear Ink"
+                                            {tv("Clear Ink")}
                                         </button>
                                     </>
                                 }.into_any(),
                                 QuickMode::Highlight => view! {
-                                    <span>"Click, drag or resize the yellow highlight box, then click Apply."</span>
+                                    <span>{tv("Click, drag or resize the yellow highlight box, then click Apply.")}</span>
                                 }.into_any(),
                                 QuickMode::Redact => view! {
                                     <span style="color:var(--danger)">
-                                        "Click, drag or resize the black redaction box over sensitive info, then click Apply."
+                                        {tv("Click, drag or resize the black redaction box over sensitive info, then click Apply.")}
                                     </span>
+                                    <span>{tv("or remove a text everywhere:")}</span>
+                                    <input
+                                        class="input"
+                                        style="width:210px"
+                                        prop:value=move || redact_query.get()
+                                        on:input=move |ev| set_redact_query.set(event_target_value(&ev))
+                                        placeholder=tv("Name, ID number, phone…")
+                                    />
+                                    <button
+                                        type="button"
+                                        class="btn"
+                                        disabled=move || busy.get() || redact_query.get().trim().chars().count() < 2
+                                        on:click=handle_redact_text
+                                    >
+                                        {svg_icon(IC_EYE_OFF, 13, "currentColor")}
+                                        {tv(" Redact Everywhere")}
+                                    </button>
                                 }.into_any(),
                                 QuickMode::InsertImage => view! {
-                                    <span>"Drag or resize the image box, then click Apply to embed into the PDF."</span>
+                                    <span>{tv("Drag or resize the image box, then click Apply to embed into the PDF.")}</span>
                                 }.into_any(),
                                 QuickMode::Stamp => view! {
                                     <>
-                                        <span>"Stamp:"</span>
+                                        <span>{tv("Stamp:")}</span>
                                         <select
                                             class="select"
                                             style="width:150px"
@@ -2971,7 +3124,7 @@ pub fn DocumentStudio(
                                             }
                                         >
                                             {STAMP_PRESETS.iter().enumerate().map(|(i, s)| {
-                                                view! { <option value=i.to_string()>{s.label}</option> }
+                                                view! { <option value=i.to_string()>{tv(s.label)}</option> }
                                             }).collect_view()}
                                         </select>
                                     </>
@@ -2979,20 +3132,20 @@ pub fn DocumentStudio(
                                 QuickMode::Sign => view! {
                                     <span>
                                         {move || if pending_sig.with(Option::is_some) {
-                                            "Click, drag or resize your signature, then click Apply."
+                                            t("Click, drag or resize your signature, then click Apply.")
                                         } else {
-                                            "Draw or type your signature first."
+                                            t("Draw or type your signature first.")
                                         }}
                                     </span>
                                 }.into_any(),
                                 QuickMode::Hand => view! {
                                     <span>
-                                        <strong>"Hand Pan Tool (H):"</strong>
-                                        " Click and drag anywhere on the page to scroll smoothly. Press "
+                                        <strong>{tv("Hand Pan Tool (H):")}</strong>
+                                        {tv(" Click and drag anywhere on the page to scroll smoothly. Press ")}
                                         <kbd>"V"</kbd>
-                                        " or "
+                                        {tv(" or ")}
                                         <kbd>"Esc"</kbd>
-                                        " to return to Select."
+                                        {tv(" to return to Select.")}
                                     </span>
                                 }.into_any(),
                                 QuickMode::Select => ().into_any(),
@@ -3012,7 +3165,7 @@ pub fn DocumentStudio(
                                     on:click=handle_apply_interactive
                                 >
                                     {svg_icon(IC_CHECK, 13, "currentColor")}
-                                    " Apply Live"
+                                    {tv(" Apply Live")}
                                 </button>
                             </Show>
 
@@ -3028,7 +3181,7 @@ pub fn DocumentStudio(
                                     set_ink_strokes.set(Vec::new());
                                 }
                             >
-                                "Done"
+                                {tv("Done")}
                             </button>
                         </div>
                     </Show>
@@ -3096,12 +3249,12 @@ pub fn DocumentStudio(
                             if loading_page.get() && rendered.with(Option::is_none) {
                                 view! {
                                     <div style="color:var(--text-muted);margin-top:100px">
-                                        "Rendering page…"
+                                        {tv("Rendering page…")}
                                     </div>
                                 }.into_any()
                             } else if let Some(page_img) = rendered.get() {
                                 let img_src = page_img.data_url.clone();
-                                let img_alt = format!("Page {}", page_img.page_number);
+                                let img_alt = tp(&format!("Page {}", page_img.page_number));
                                 view! {
                                     <div
                                         node_ref=stage_ref
@@ -3208,10 +3361,10 @@ pub fn DocumentStudio(
                                                         img.width * 100.0,
                                                         img.height * 100.0
                                                     );
-                                                    let title_str = format!(
+                                                    let title_str = tp(&format!(
                                                         "Click to replace or delete image ({})",
                                                         img.xobject_name
-                                                    );
+                                                    ));
                                                     view! {
                                                         <div
                                                             class=move || {
@@ -3242,7 +3395,7 @@ pub fn DocumentStudio(
                                                         tb.width * 100.0,
                                                         tb.height * 100.0
                                                     );
-                                                    let title_str = format!("Click to edit in-place: \"{}\"", tb.text);
+                                                    let title_str = tp(&format!("Click to edit in-place: \"{}\"", tb.text));
                                                     view! {
                                                         <div
                                                             class=move || {
@@ -3289,7 +3442,7 @@ pub fn DocumentStudio(
                                                         on:pointerdown=move |ev: leptos::ev::PointerEvent| ev.stop_propagation()
                                                     >
                                                         <div class="inline-edit-popover-header">
-                                                            <span>"Edit PDF Text In-Place"</span>
+                                                            <span>{tv("Edit PDF Text In-Place")}</span>
                                                             <button
                                                                 type="button"
                                                                 class="mini-btn"
@@ -3319,14 +3472,14 @@ pub fn DocumentStudio(
                                                                             set_edit_block_font_size.set(v.clamp(6.0, 96.0));
                                                                         }
                                                                     }
-                                                                    title="Font size (pt)"
+                                                                    title=tv("Font size (pt)")
                                                                 />
                                                                 <button
                                                                     type="button"
                                                                     class=move || if edit_block_bold.get() { "btn btn-square btn-primary" } else { "btn btn-square" }
                                                                     style="padding:5px 9px;font-weight:800"
                                                                     on:click=move |_| set_edit_block_bold.update(|b| *b = !*b)
-                                                                    title="Toggle Bold"
+                                                                    title=tv("Toggle Bold")
                                                                 >
                                                                     "B"
                                                                 </button>
@@ -3355,7 +3508,7 @@ pub fn DocumentStudio(
                                                                 on:click=move |_| handle_save_text_block(true)
                                                             >
                                                                 {svg_icon(IC_TRASH, 12, "currentColor")}
-                                                                " Delete"
+                                                                {tv(" Delete")}
                                                             </button>
                                                             <button
                                                                 type="button"
@@ -3364,7 +3517,7 @@ pub fn DocumentStudio(
                                                                 on:click=move |_| handle_save_text_block(false)
                                                             >
                                                                 {svg_icon(IC_CHECK, 12, "currentColor")}
-                                                                " Apply Live"
+                                                                {tv(" Apply Live")}
                                                             </button>
                                                         </div>
                                                     </div>
@@ -3479,15 +3632,15 @@ pub fn DocumentStudio(
                                             >
                                                 {move || match quick_mode.get() {
                                                     QuickMode::Sign => pending_sig.get().map(|src| {
-                                                        view! { <img src=src alt="Signature" /> }
+                                                        view! { <img src=src alt=tv("Signature") /> }
                                                     }).into_any(),
                                                     QuickMode::Stamp => {
                                                         let preset = STAMP_PRESETS[stamp_index.get().min(STAMP_PRESETS.len() - 1)];
-                                                        view! { <span>{preset.label}</span> }.into_any()
+                                                        view! { <span>{tv(preset.label)}</span> }.into_any()
                                                     }
                                                     QuickMode::InsertImage => view! {
                                                         <div style="display:grid;place-items:center;height:100%;font-size:12px;font-weight:600;color:var(--blue)">
-                                                            "Image Placement Box"
+                                                            {tv("Image Placement Box")}
                                                         </div>
                                                     }.into_any(),
                                                     _ => ().into_any(),
@@ -3497,7 +3650,7 @@ pub fn DocumentStudio(
                                                     on:pointerdown=move |ev| start_overlay_drag(ev, DragKind::Resize)
                                                     on:pointermove=move_overlay_drag
                                                     on:pointerup=end_overlay_drag
-                                                    title="Drag to resize"
+                                                    title=tv("Drag to resize")
                                                 />
                                             </div>
                                         </Show>
@@ -3517,7 +3670,7 @@ pub fn DocumentStudio(
                             on:click=move |_| set_right_tab.set(Some(RightDrawerTab::Summary))
                         >
                             {svg_icon(IC_SPARKLES, 14, "#c084fc")}
-                            " Quick summary"
+                            {tv(" Quick summary")}
                         </button>
                         <button
                             type="button"
@@ -3529,7 +3682,7 @@ pub fn DocumentStudio(
                             }
                         >
                             {svg_icon(IC_EDIT, 14, "#38bdf8")}
-                            " Edit PDF"
+                            {tv(" Edit PDF")}
                         </button>
                         <button
                             type="button"
@@ -3541,7 +3694,7 @@ pub fn DocumentStudio(
                             }
                         >
                             {svg_icon(IC_STAMP, 14, "#4ade80")}
-                            " Add stamp"
+                            {tv(" Add stamp")}
                         </button>
                         <button
                             type="button"
@@ -3549,7 +3702,7 @@ pub fn DocumentStudio(
                             on:click=move |_| set_organize_grid_open.set(true)
                         >
                             {svg_icon(IC_GRID, 14, "#60a5fa")}
-                            " Organize"
+                            {tv(" Organize")}
                         </button>
                         <button
                             type="button"
@@ -3557,7 +3710,7 @@ pub fn DocumentStudio(
                             on:click=handle_compare
                         >
                             {svg_icon(IC_COMPARE, 14, "#f472b6")}
-                            " Compare"
+                            {tv(" Compare")}
                         </button>
                     </div>
                 </section>
@@ -3566,7 +3719,7 @@ pub fn DocumentStudio(
                 <Show when=move || right_tab.with(Option::is_some)>
                     <div
                         class=move || if resizing_right.get() { "sidebar-resizer dragging" } else { "sidebar-resizer" }
-                        title="Drag to resize panel · Double-click to reset"
+                        title=tv("Drag to resize panel · Double-click to reset")
                         on:dblclick=move |_| {
                             set_right_drawer_w.set(288.0);
                             tauri_api::storage_set("paperbat.studio.right_w", "288");
@@ -3608,12 +3761,12 @@ pub fn DocumentStudio(
                             <span>
                                 {move || match right_tab.get() {
                                     Some(RightDrawerTab::Thumbnails) => format!("Pages ({})", pages.with(Vec::len)),
-                                    Some(RightDrawerTab::Bookmarks) => "Bookmarks".to_string(),
-                                    Some(RightDrawerTab::Forms) => "PDF Form Fields".to_string(),
-                                    Some(RightDrawerTab::Preflight) => "Preflight Audit".to_string(),
-                                    Some(RightDrawerTab::Metadata) => "Document Info".to_string(),
-                                    Some(RightDrawerTab::Summary) => "Summary".to_string(),
-                                    Some(RightDrawerTab::Text) => "Extracted Text".to_string(),
+                                    Some(RightDrawerTab::Bookmarks) => t("Bookmarks").to_string(),
+                                    Some(RightDrawerTab::Forms) => t("PDF Form Fields").to_string(),
+                                    Some(RightDrawerTab::Preflight) => t("Preflight Audit").to_string(),
+                                    Some(RightDrawerTab::Metadata) => t("Document Info").to_string(),
+                                    Some(RightDrawerTab::Summary) => t("Summary").to_string(),
+                                    Some(RightDrawerTab::Text) => t("Extracted Text").to_string(),
                                     Some(RightDrawerTab::Search) => format!("Search ({})", search_hits.with(Vec::len)),
                                     None => String::new(),
                                 }}
@@ -3647,14 +3800,14 @@ pub fn DocumentStudio(
                                                                 view! {
                                                                     <img
                                                                         src=url
-                                                                        alt=format!("Page {src_page}")
+                                                                        alt=tp(&format!("Page {src_page}"))
                                                                         style=format!("transform:rotate({rot}deg)")
                                                                     />
                                                                 }.into_any()
                                                             } else {
                                                                 view! {
                                                                     <span style="color:#777;font-size:11px">
-                                                                        {format!("Page {src_page}")}
+                                                                        {tp(&format!("Page {src_page}"))}
                                                                     </span>
                                                                 }.into_any()
                                                             }
@@ -3710,11 +3863,11 @@ pub fn DocumentStudio(
                                 <div style="padding:10px;overflow-y:auto;display:flex;flex-direction:column;gap:4px">
                                     {move || match bookmarks.get() {
                                         None => view! {
-                                            <p style="color:var(--text-muted);font-size:12px">"Loading bookmarks…"</p>
+                                            <p style="color:var(--text-muted);font-size:12px">{tv("Loading bookmarks…")}</p>
                                         }.into_any(),
                                         Some(list) if list.is_empty() => view! {
                                             <p style="color:var(--text-muted);font-size:12px">
-                                                "This PDF has no embedded outline bookmarks."
+                                                {tv("This PDF has no embedded outline bookmarks.")}
                                             </p>
                                         }.into_any(),
                                         Some(list) => list.into_iter().map(|bm| {
@@ -3752,15 +3905,15 @@ pub fn DocumentStudio(
                                 <div style="padding:12px;overflow-y:auto;display:flex;flex-direction:column;gap:10px">
                                     {move || match form_fields.get() {
                                         None => view! {
-                                            <p style="color:var(--text-muted);font-size:12px">"Scanning AcroForm fields…"</p>
+                                            <p style="color:var(--text-muted);font-size:12px">{tv("Scanning AcroForm fields…")}</p>
                                         }.into_any(),
                                         Some(fields) if fields.is_empty() => view! {
                                             <p style="color:var(--text-muted);font-size:12px;line-height:1.45">
-                                                "No interactive AcroForm fields detected in this PDF. Use "
-                                                <strong>"Add Text"</strong>
-                                                " or "
-                                                <strong>"Fill & Sign"</strong>
-                                                " for flat forms."
+                                                {tv("No interactive AcroForm fields detected in this PDF. Use ")}
+                                                <strong>{tv("Add Text")}</strong>
+                                                {tv(" or ")}
+                                                <strong>{tv("Fill & Sign")}</strong>
+                                                {tv(" for flat forms.")}
                                             </p>
                                         }.into_any(),
                                         Some(fields) => view! {
@@ -3799,7 +3952,7 @@ pub fn DocumentStudio(
                                                     on:click=handle_save_forms
                                                 >
                                                     {svg_icon(IC_CHECK, 13, "currentColor")}
-                                                    " Fill Form Live"
+                                                    {tv(" Fill Form Live")}
                                                 </button>
                                             </>
                                         }.into_any(),
@@ -3811,7 +3964,7 @@ pub fn DocumentStudio(
                                 <div style="padding:12px;overflow-y:auto;display:flex;flex-direction:column;gap:10px;font-size:12px">
                                     {move || match preflight.get() {
                                         None => view! {
-                                            <p style="color:var(--text-muted)">"Auditing PDF structure…"</p>
+                                            <p style="color:var(--text-muted)">{tv("Auditing PDF structure…")}</p>
                                         }.into_any(),
                                         Some(rep) => {
                                             let score_color = if rep.score >= 80 {
@@ -3830,13 +3983,13 @@ pub fn DocumentStudio(
                                                             {format!("{}/100", rep.score)}
                                                         </div>
                                                         <div style="font-size:11px;color:var(--text-muted)">
-                                                            "Print & Archival Readiness"
+                                                            {tv("Print & Archival Readiness")}
                                                         </div>
                                                     </div>
-                                                    <div><strong>"Fonts: "</strong>{format!("{} ({} unembedded)", rep.font_count, rep.unembedded_fonts.len())}</div>
-                                                    <div><strong>"Images: "</strong>{format!("{} ({} low-res)", rep.image_count, rep.low_res_images.len())}</div>
-                                                    <div><strong>"Metadata: "</strong>{if rep.has_metadata { "Present" } else { "Stripped / Clean" }}</div>
-                                                    <div><strong>"Encrypted: "</strong>{if rep.encrypted { "Yes" } else { "No" }}</div>
+                                                    <div><strong>{tv("Fonts: ")}</strong>{tp(&format!("{} ({} unembedded)", rep.font_count, rep.unembedded_fonts.len()))}</div>
+                                                    <div><strong>{tv("Images: ")}</strong>{tp(&format!("{} ({} low-res)", rep.image_count, rep.low_res_images.len()))}</div>
+                                                    <div><strong>{tv("Metadata: ")}</strong>{if rep.has_metadata { t("Present") } else { t("Stripped / Clean") }}</div>
+                                                    <div><strong>{tv("Encrypted: ")}</strong>{if rep.encrypted { t("Yes") } else { "No" }}</div>
                                                     {has_issues.then(|| view! {
                                                         <ul style="padding-left:16px;display:flex;flex-direction:column;gap:6px;color:#fbbf24">
                                                             {issues.into_iter().map(|issue| view! { <li>{issue}</li> }).collect_view()}
@@ -3853,12 +4006,12 @@ pub fn DocumentStudio(
                                 <div style="padding:12px;display:flex;flex-direction:column;gap:10px;overflow-y:auto">
                                     {move || match summary.get() {
                                         None => view! {
-                                            <p style="color:var(--text-muted);font-size:12px">"Generating summary…"</p>
+                                            <p style="color:var(--text-muted);font-size:12px">{tv("Generating summary…")}</p>
                                         }.into_any(),
                                         Some(s) => view! {
                                             <>
                                                 <div style="font-size:12px;color:#4ade80;font-weight:600">
-                                                    {format!("{} words · ~{} min read · {} pages", s.word_count, s.estimated_read_minutes, s.page_count)}
+                                                    {tp(&format!("{} words · ~{} min read · {} pages", s.word_count, s.estimated_read_minutes, s.page_count))}
                                                 </div>
                                                 <ul style="padding-left:16px;display:flex;flex-direction:column;gap:8px;font-size:12.5px;line-height:1.45">
                                                     {s.key_points.into_iter().map(|pt| view! { <li>{pt}</li> }).collect_view()}
@@ -3875,42 +4028,42 @@ pub fn DocumentStudio(
                                         let m = tab.get().meta;
                                         view! {
                                             <>
-                                                <div><strong>"File: "</strong>{m.file_name}</div>
-                                                <div><strong>"Size: "</strong>{format_bytes(m.file_size_bytes)}</div>
-                                                <div><strong>"Pages: "</strong>{m.page_count}</div>
-                                                <div><strong>"PDF Version: "</strong>{m.pdf_version}</div>
-                                                <div><strong>"Encrypted: "</strong>{if m.encrypted { "Yes" } else { "No" }}</div>
-                                                {m.creator.map(|v| view! { <div><strong>"Creator: "</strong>{v}</div> })}
+                                                <div><strong>{tv("File: ")}</strong>{m.file_name}</div>
+                                                <div><strong>{tv("Size: ")}</strong>{format_bytes(m.file_size_bytes)}</div>
+                                                <div><strong>{tv("Pages: ")}</strong>{m.page_count}</div>
+                                                <div><strong>{tv("PDF Version: ")}</strong>{m.pdf_version}</div>
+                                                <div><strong>{tv("Encrypted: ")}</strong>{if m.encrypted { t("Yes") } else { "No" }}</div>
+                                                {m.creator.map(|v| view! { <div><strong>{tv("Creator: ")}</strong>{v}</div> })}
                                             </>
                                         }
                                     }}
                                     <div style="height:1px;background:var(--border);margin:6px 0" />
-                                    <div style="font-weight:600;font-size:12px">"Edit Document Properties"</div>
-                                    <label style="font-size:11px;color:var(--text-muted)">"Title"</label>
+                                    <div style="font-weight:600;font-size:12px">{tv("Edit Document Properties")}</div>
+                                    <label style="font-size:11px;color:var(--text-muted)">{tv("Title")}</label>
                                     <input
                                         class="input"
-                                        placeholder="Document title"
+                                        placeholder=tv("Document title")
                                         prop:value=move || meta_title.get()
                                         on:input=move |ev| set_meta_title.set(event_target_value(&ev))
                                     />
-                                    <label style="font-size:11px;color:var(--text-muted)">"Author"</label>
+                                    <label style="font-size:11px;color:var(--text-muted)">{tv("Author")}</label>
                                     <input
                                         class="input"
-                                        placeholder="Author name"
+                                        placeholder=tv("Author name")
                                         prop:value=move || meta_author.get()
                                         on:input=move |ev| set_meta_author.set(event_target_value(&ev))
                                     />
-                                    <label style="font-size:11px;color:var(--text-muted)">"Subject"</label>
+                                    <label style="font-size:11px;color:var(--text-muted)">{tv("Subject")}</label>
                                     <input
                                         class="input"
-                                        placeholder="Subject / topic"
+                                        placeholder=tv("Subject / topic")
                                         prop:value=move || meta_subject.get()
                                         on:input=move |ev| set_meta_subject.set(event_target_value(&ev))
                                     />
-                                    <label style="font-size:11px;color:var(--text-muted)">"Keywords"</label>
+                                    <label style="font-size:11px;color:var(--text-muted)">{tv("Keywords")}</label>
                                     <input
                                         class="input"
-                                        placeholder="comma, separated, tags"
+                                        placeholder=tv("comma, separated, tags")
                                         prop:value=move || meta_keywords.get()
                                         on:input=move |ev| set_meta_keywords.set(event_target_value(&ev))
                                     />
@@ -3952,7 +4105,7 @@ pub fn DocumentStudio(
                                         }
                                     >
                                         {svg_icon(IC_CHECK, 13, "currentColor")}
-                                        " Save Properties Live"
+                                        {tv(" Save Properties Live")}
                                     </button>
                                 </div>
                             }.into_any(),
@@ -3973,10 +4126,10 @@ pub fn DocumentStudio(
                                         }
                                     >
                                         {svg_icon(IC_COPY, 13, "currentColor")}
-                                        " Copy All Text"
+                                        {tv(" Copy All Text")}
                                     </button>
                                     <pre class="text-preview">
-                                        {move || extracted_text.get().unwrap_or_else(|| "Click Extract All Text to inspect selectable text.".to_string())}
+                                        {move || extracted_text.get().unwrap_or_else(|| t("Click Extract All Text to inspect selectable text.").to_string())}
                                     </pre>
                                 </div>
                             }.into_any(),
@@ -3987,12 +4140,12 @@ pub fn DocumentStudio(
                                         let hits = search_hits.get();
                                         if hits.is_empty() {
                                             view! {
-                                                <p style="color:var(--text-muted);font-size:12px">"No search results yet."</p>
+                                                <p style="color:var(--text-muted);font-size:12px">{tv("No search results yet.")}</p>
                                             }.into_any()
                                         } else {
                                             hits.into_iter().map(|h| {
                                                 let pnum = h.page_number;
-                                                let header = format!("Page {} ({})", h.page_number, h.match_count);
+                                                let header = tp(&format!("Page {} ({})", h.page_number, h.match_count));
                                                 let snip = format!("…{}…", h.snippet);
                                                 view! {
                                                     <button
@@ -4026,7 +4179,7 @@ pub fn DocumentStudio(
                         <button
                             type="button"
                             class=move || if right_tab.get() == Some(RightDrawerTab::Thumbnails) { "rail-btn active" } else { "rail-btn" }
-                            title="Page Thumbnails"
+                            title=tv("Page Thumbnails")
                             on:click=move |_| set_right_tab.update(|t| *t = if *t == Some(RightDrawerTab::Thumbnails) { None } else { Some(RightDrawerTab::Thumbnails) })
                         >
                             {svg_icon(IC_LAYERS, 16, "currentColor")}
@@ -4034,7 +4187,7 @@ pub fn DocumentStudio(
                         <button
                             type="button"
                             class=move || if right_tab.get() == Some(RightDrawerTab::Bookmarks) { "rail-btn active" } else { "rail-btn" }
-                            title="Bookmarks / Outline"
+                            title=tv("Bookmarks / Outline")
                             on:click=move |_| set_right_tab.update(|t| *t = if *t == Some(RightDrawerTab::Bookmarks) { None } else { Some(RightDrawerTab::Bookmarks) })
                         >
                             {svg_icon(IC_BOOKMARK, 16, "currentColor")}
@@ -4042,7 +4195,7 @@ pub fn DocumentStudio(
                         <button
                             type="button"
                             class=move || if right_tab.get() == Some(RightDrawerTab::Forms) { "rail-btn active" } else { "rail-btn" }
-                            title="PDF Form Fields"
+                            title=tv("PDF Form Fields")
                             on:click=move |_| set_right_tab.update(|t| *t = if *t == Some(RightDrawerTab::Forms) { None } else { Some(RightDrawerTab::Forms) })
                         >
                             {svg_icon(IC_CLIPBOARD, 16, "currentColor")}
@@ -4050,7 +4203,7 @@ pub fn DocumentStudio(
                         <button
                             type="button"
                             class=move || if right_tab.get() == Some(RightDrawerTab::Preflight) { "rail-btn active" } else { "rail-btn" }
-                            title="Preflight Print Audit"
+                            title=tv("Preflight Print Audit")
                             on:click=move |_| set_right_tab.update(|t| *t = if *t == Some(RightDrawerTab::Preflight) { None } else { Some(RightDrawerTab::Preflight) })
                         >
                             {svg_icon(IC_SHIELD, 16, "currentColor")}
@@ -4058,7 +4211,7 @@ pub fn DocumentStudio(
                         <button
                             type="button"
                             class=move || if right_tab.get() == Some(RightDrawerTab::Metadata) { "rail-btn active" } else { "rail-btn" }
-                            title="Document Properties"
+                            title=tv("Document Properties")
                             on:click=move |_| set_right_tab.update(|t| *t = if *t == Some(RightDrawerTab::Metadata) { None } else { Some(RightDrawerTab::Metadata) })
                         >
                             {svg_icon(IC_INFO, 16, "currentColor")}
@@ -4066,7 +4219,7 @@ pub fn DocumentStudio(
                         <button
                             type="button"
                             class=move || if invert_page_dark.get() { "rail-btn active" } else { "rail-btn" }
-                            title="Document Dark Mode (Invert Paper Colors)"
+                            title=tv("Document Dark Mode (Invert Paper Colors)")
                             on:click=move |_| set_invert_page_dark.update(|v| *v = !*v)
                         >
                             {svg_icon(IC_MOON, 16, "currentColor")}
@@ -4074,7 +4227,7 @@ pub fn DocumentStudio(
                         <button
                             type="button"
                             class=move || if presentation_mode.get() { "rail-btn active" } else { "rail-btn" }
-                            title="Fullscreen Presentation Mode (F11 / Ctrl+L)"
+                            title=tv("Fullscreen Presentation Mode (F11 / Ctrl+L)")
                             on:click=move |_| {
                                 let next = !presentation_mode.get_untracked();
                                 set_presentation_mode.set(next);
@@ -4106,7 +4259,7 @@ pub fn DocumentStudio(
                                     }
                                 }
                             }
-                            aria-label="Current page"
+                            aria-label=tv("Current page")
                         />
                         <span style="font-size:11px;color:var(--text-muted)">
                             {move || pages.with(Vec::len)}
@@ -4117,7 +4270,7 @@ pub fn DocumentStudio(
                             class="rail-btn"
                             disabled=move || active_index.get() == 0
                             on:click=move |_| set_active_index.update(|i| *i = i.saturating_sub(1))
-                            title="Previous page (PageUp)"
+                            title=tv("Previous page (PageUp)")
                         >
                             {svg_icon(IC_CHEVRON_UP, 16, "currentColor")}
                         </button>
@@ -4129,7 +4282,7 @@ pub fn DocumentStudio(
                                 let len = pages.with_untracked(Vec::len);
                                 set_active_index.update(|i| *i = (*i + 1).min(len.saturating_sub(1)));
                             }
-                            title="Next page (PageDown)"
+                            title=tv("Next page (PageDown)")
                         >
                             {svg_icon(IC_CHEVRON_DOWN, 16, "currentColor")}
                         </button>
@@ -4137,7 +4290,7 @@ pub fn DocumentStudio(
                             type="button"
                             class="rail-btn"
                             on:click=move |_| rotate_page(active_index.get_untracked())
-                            title="Rotate page 90°"
+                            title=tv("Rotate page 90°")
                         >
                             {svg_icon(IC_ROTATE_CW, 15, "currentColor")}
                         </button>
@@ -4148,7 +4301,7 @@ pub fn DocumentStudio(
                                 let snapped = (*z * 10.0).round() / 10.0;
                                 *z = (snapped + 0.10).clamp(0.3, 4.0);
                             })
-                            title="Zoom in +10% (Ctrl+= or Ctrl+Scroll Up)"
+                            title=tv("Zoom in +10% (Ctrl+= or Ctrl+Scroll Up)")
                         >
                             {svg_icon(IC_ZOOM_IN, 16, "currentColor")}
                         </button>
@@ -4157,7 +4310,7 @@ pub fn DocumentStudio(
                             class="rail-btn"
                             style="font-size:10px;font-weight:600;padding:2px 0"
                             on:click=move |_| set_zoom.set(1.0)
-                            title="Reset zoom to 100% (Ctrl+1)"
+                            title=tv("Reset zoom to 100% (Ctrl+1)")
                         >
                             {move || format!("{}%", (visual_zoom.get() * 100.0).round() as i32)}
                         </button>
@@ -4168,7 +4321,7 @@ pub fn DocumentStudio(
                                 let snapped = (*z * 10.0).round() / 10.0;
                                 *z = (snapped - 0.10).clamp(0.3, 4.0);
                             })
-                            title="Zoom out -10% (Ctrl+- or Ctrl+Scroll Down)"
+                            title=tv("Zoom out -10% (Ctrl+- or Ctrl+Scroll Down)")
                         >
                             {svg_icon(IC_ZOOM_OUT, 16, "currentColor")}
                         </button>
@@ -4211,23 +4364,23 @@ pub fn DocumentStudio(
 
             // Visual Compare Diff Modal
             {move || compare_report.get().map(|rep| {
-                let heading = format!(
+                let heading = tp(&format!(
                     "Visual Compare — Page {} ({:.2}% pixel diff)",
                     rep.page_number, rep.diff_pixel_percent
-                );
-                let sub = format!(
+                ));
+                let sub = tp(&format!(
                     "Magenta pixels highlight visual differences between Document A ({}p) and Document B ({}p).",
                     rep.pages_a, rep.pages_b
-                );
-                let added_title = format!("Added Lines ({})", rep.added_lines.len());
+                ));
+                let added_title = tp(&format!("Added Lines ({})", rep.added_lines.len()));
                 let added_body = if rep.added_lines.is_empty() {
-                    "(None)".to_string()
+                    t("(None)").to_string()
                 } else {
                     rep.added_lines.join("\n")
                 };
-                let removed_title = format!("Removed Lines ({})", rep.removed_lines.len());
+                let removed_title = tp(&format!("Removed Lines ({})", rep.removed_lines.len()));
                 let removed_body = if rep.removed_lines.is_empty() {
-                    "(None)".to_string()
+                    t("(None)").to_string()
                 } else {
                     rep.removed_lines.join("\n")
                 };
@@ -4253,7 +4406,7 @@ pub fn DocumentStudio(
                                 <div style="background:#fff;border-radius:6px;overflow:hidden">
                                     <img
                                         src=rep.diff_data_url
-                                        alt="Visual diff"
+                                        alt=tv("Visual diff")
                                         style="width:100%;display:block"
                                     />
                                 </div>
@@ -4270,7 +4423,7 @@ pub fn DocumentStudio(
                                     class="btn btn-primary"
                                     on:click=move |_| set_compare_report.set(None)
                                 >
-                                    "Close"
+                                    {tv("Close")}
                                 </button>
                             </div>
                         </div>

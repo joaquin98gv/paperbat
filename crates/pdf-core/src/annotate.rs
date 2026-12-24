@@ -1,3 +1,4 @@
+use crate::edit_in_place::standard_width;
 use crate::page::{begin_overlay, displayed_size, winansi};
 use crate::{NormalizedRect, PdfError, Result};
 use lopdf::{Document, Object, ObjectId, content::Operation, dictionary};
@@ -290,7 +291,6 @@ pub fn add_stamp(
     };
 
     let font_bold = ensure_helvetica_font(&mut doc, page_id, true)?;
-    let font_reg = ensure_helvetica_font(&mut doc, page_id, false)?;
     let gs_ink = ensure_alpha_extgstate(&mut doc, page_id, 0.86)?;
     let gs_wash = ensure_alpha_extgstate(&mut doc, page_id, 0.08)?;
     let gs_grain = ensure_alpha_extgstate(&mut doc, page_id, 0.42)?;
@@ -314,21 +314,21 @@ pub fn add_stamp(
     // Auto-fit main label inside the inner frame with generous horizontal breathing room
     let inner_hw = (hw - 5.0).max(20.0);
     let inner_hh = (hh - 5.0).max(14.0);
-    let max_text_w = inner_hw * 1.56;
+    // Real width of the label at size 1, so long or wide words stay inside the border
+    let unit_w: f32 = clean
+        .chars()
+        .map(|ch| standard_width("Helvetica-Bold", ch).unwrap_or(720.0) / 1000.0)
+        .sum();
     let char_count = clean.chars().count().max(1) as f32;
-    let max_font_by_w = max_text_w / (char_count * 0.68);
-    let font_size = (h_pt * 0.42).min(max_font_by_w).clamp(11.0, 26.0);
-    let est_text_w = char_count * font_size * 0.64;
+    let spacing = 0.8 * char_count;
+    let max_font_by_w = ((inner_hw * 2.0 - 34.0 - spacing) / unit_w.max(0.1)).max(6.0);
+    let font_size = (h_pt * 0.42).min(max_font_by_w).min(26.0);
+    let est_text_w = unit_w * font_size + spacing;
     let text_x = -est_text_w * 0.5;
-    let text_y = -font_size * 0.14;
+    let text_y = -font_size * 0.36;
 
-    let sub_text = "OFFICIAL STAMP  -  PAPERBAT";
-    let sub_size = (h_pt * 0.145).clamp(6.0, 8.5);
-    let est_sub_w = sub_text.len() as f32 * sub_size * 0.56;
-    let sub_x = -est_sub_w * 0.5;
-    let sub_y = -inner_hh + sub_size * 0.72;
-    let rule_y = sub_y + sub_size * 1.15;
-    let top_rule_y = inner_hh - sub_size * 0.95;
+    let top_rule_y = inner_hh - (h_pt * 0.14).clamp(5.5, 8.0);
+    let rule_y = -top_rule_y;
 
     let mut content = begin_overlay(&doc, page_id)?;
     let ops = &mut content.operations;
@@ -419,18 +419,7 @@ pub fn add_stamp(
     ops.push(Operation::new("Tj", vec![winansi(clean)]));
     ops.push(Operation::new("ET", vec![]));
 
-    // 4. Lower band subtitle
-    ops.push(Operation::new("BT", vec![]));
-    ops.push(Operation::new(
-        "Tf",
-        vec![Object::Name(font_reg.as_bytes().to_vec()), sub_size.into()],
-    ));
-    ops.push(Operation::new("Tc", vec![0.6.into()]));
-    ops.push(Operation::new("Td", vec![sub_x.into(), sub_y.into()]));
-    ops.push(Operation::new("Tj", vec![winansi(sub_text)]));
-    ops.push(Operation::new("ET", vec![]));
-
-    // 5. Subtle organic rubber-ink distressed micro-flecks (deterministic LCG, zero external deps)
+    // 4. Subtle organic rubber-ink distressed micro-flecks (deterministic LCG, zero external deps)
     ops.push(Operation::new("q", vec![]));
     ops.push(Operation::new(
         "gs",

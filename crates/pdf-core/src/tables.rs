@@ -260,10 +260,37 @@ fn build_table(rows: &[&TextLine], rules: &[Rect]) -> Option<Table> {
         row.cells.retain(|_| *keep.next().unwrap_or(&true));
     }
     ranges.retain(|r| r.0 <= r.1);
+    if !ruled {
+        join_titles_with_values(&mut table, &mut ranges);
+    }
     (ranges.len() > 1 && table.len() > 1).then_some(Table {
         rows: table,
         columns: ranges,
     })
+}
+
+/// A centred title may not overlap the values under it, which looks like two columns: one with only
+/// the title and one with everything but the title.
+fn join_titles_with_values(table: &mut [Row], ranges: &mut Vec<(f32, f32)>) {
+    let mut c = 0;
+    while c + 1 < ranges.len() {
+        let only_title = |c: usize| {
+            !table[0].cells[c].is_empty() && table[1..].iter().all(|r| r.cells[c].is_empty())
+        };
+        let no_title = |c: usize| table[0].cells[c].is_empty();
+        if table.len() > 2
+            && ((only_title(c) && no_title(c + 1)) || (no_title(c) && only_title(c + 1)))
+        {
+            for row in table.iter_mut() {
+                let right = row.cells.remove(c + 1);
+                row.cells[c].push_str(&right);
+            }
+            let right = ranges.remove(c + 1);
+            ranges[c] = (ranges[c].0.min(right.0), ranges[c].1.max(right.1));
+        } else {
+            c += 1;
+        }
+    }
 }
 
 /// Length covered by the segments inside the limits, without counting overlaps twice.
@@ -427,6 +454,24 @@ pub(crate) fn parse_number(text: &str, decimal: Option<char>) -> Option<Number> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn centred_titles_join_their_values() {
+        let row = |cells: [&str; 4]| Row {
+            cells: cells.map(String::from).to_vec(),
+            bold: false,
+        };
+        let mut table = vec![
+            row(["Producto", "", "Cantidad", "Debe"]),
+            row(["Cable", "12", "", ""]),
+            row(["Teclado", "3", "", "5"]),
+        ];
+        let mut ranges = vec![(0.0, 9.0), (10.0, 12.0), (14.0, 20.0), (30.0, 40.0)];
+        join_titles_with_values(&mut table, &mut ranges);
+        assert_eq!(table[0].cells, ["Producto", "Cantidad", "Debe"]);
+        assert_eq!(table[1].cells, ["Cable", "12", ""]);
+        assert_eq!(ranges[1], (10.0, 20.0));
+    }
 
     #[test]
     fn numbers_are_read_with_the_separators_of_the_document() {

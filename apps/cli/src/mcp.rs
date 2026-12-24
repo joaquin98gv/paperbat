@@ -868,6 +868,7 @@ fn dispatch_tool(name: &str, args: &Value, policy: &McpSecurityPolicy) -> Result
                     .get("footer")
                     .and_then(Value::as_str)
                     .map(ToString::to_string),
+                page_label: None,
                 include_page_numbers: args
                     .get("page_numbers")
                     .and_then(Value::as_bool)

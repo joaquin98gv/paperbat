@@ -126,6 +126,7 @@ fn accented_text_is_written_correctly() {
     let cfg = HeaderFooterConfig {
         header_text: Some(SPANISH.into()),
         footer_text: None,
+        page_label: None,
         include_page_numbers: false,
         bates_prefix: None,
         bates_start: 1,

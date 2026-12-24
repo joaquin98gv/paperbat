@@ -35,11 +35,14 @@ fn end_to_end_pdf_pipeline() {
     // 1. Inspect
     let meta = inspect_pdf(&a).unwrap();
     assert_eq!(meta.page_count, 2);
-    assert_eq!(meta.title.as_deref(), Some("Paperbat Sample Document"));
+    assert_eq!(meta.title.as_deref(), Some("Documento de ejemplo"));
 
     // 2. Text extraction
     let text = extract_text(&a, Some(&[1])).unwrap();
-    assert!(text.contains("Paperbat Sample"), "extracted text: {text}");
+    assert!(
+        text.contains("Documento de ejemplo"),
+        "extracted text: {text}"
+    );
 
     // 3. Render via pure-Rust hayro
     let rendered = render_page_png(&a, 1, 1.0).unwrap();
@@ -122,7 +125,7 @@ fn end_to_end_pdf_pipeline() {
     assert!(exported[0].exists());
 
     // 9. Search text
-    let hits = search_text(&a, "Paperbat").unwrap();
+    let hits = search_text(&a, "ejemplo").unwrap();
     assert_eq!(hits.len(), 2);
 
     // 10. Annotate: text, highlight, redact, stamp, watermark
@@ -267,6 +270,7 @@ fn end_to_end_pdf_pipeline() {
             footer_text: Some("Internal Review".into()),
             include_page_numbers: true,
             bates_prefix: Some("PB-".into()),
+            page_label: None,
             bates_start: 1,
             font_size: 9.0,
         },
@@ -296,7 +300,7 @@ fn end_to_end_pdf_pipeline() {
         "expected parsed text blocks"
     );
     let first_block = &editable.text_blocks[0];
-    assert!(first_block.text.contains("INVOICE"));
+    assert!(first_block.text.contains("FACTURA"));
 
     let edited_in_place = dir.join("invoice_edited_in_place.pdf");
     edit_text_block_in_place(
@@ -344,19 +348,13 @@ fn end_to_end_pdf_pipeline() {
     );
 
     let fnr_out = dir.join("invoice_fnr.pdf");
-    let count_fnr = find_and_replace_text(
-        &edited_in_place,
-        "$2,350.00",
-        "$1,999.00",
-        Some(1),
-        &fnr_out,
-    )
-    .unwrap();
+    let count_fnr =
+        find_and_replace_text(&edited_in_place, "2.350,00", "1.999,00", Some(1), &fnr_out).unwrap();
     assert_eq!(count_fnr, 1);
     assert!(
         extract_text(&fnr_out, Some(&[1]))
             .unwrap()
-            .contains("$1,999.00")
+            .contains("1.999,00")
     );
 
     // Inspect & replace/delete existing embedded image inside img_pdf
@@ -407,10 +405,10 @@ fn v1_exporters_and_pro_tools() {
     let md_pages = export_to_markdown(&sample, &md_path).unwrap();
     assert_eq!(md_pages, 5);
     let md_content = std::fs::read_to_string(&md_path).unwrap();
-    assert!(md_content.starts_with("# Paperbat Sample Document"));
+    assert!(md_content.starts_with("# Documento de ejemplo"));
     assert!(md_content.contains("## Página 1"));
     assert!(md_content.contains("## Página 5"));
-    assert!(md_content.contains("Paperbat Sample"));
+    assert!(md_content.contains("Documento de ejemplo"));
 
     // 2. Export to HTML
     let html_path = dir.join("sample5.html");
@@ -418,7 +416,7 @@ fn v1_exporters_and_pro_tools() {
     assert_eq!(html_pages, 5);
     let html_content = std::fs::read_to_string(&html_path).unwrap();
     assert!(html_content.contains("<!DOCTYPE html>"));
-    assert!(html_content.contains("<title>Paperbat Sample Document</title>"));
+    assert!(html_content.contains("<title>Documento de ejemplo</title>"));
     assert!(html_content.contains("data-page=\"1\""));
     assert!(html_content.contains("data-page=\"5\""));
 
@@ -439,8 +437,8 @@ fn v1_exporters_and_pro_tools() {
             .read_to_string(&mut doc_xml)
             .unwrap();
         assert!(doc_xml.contains("<w:document"));
-        assert!(doc_xml.contains("Paperbat Sample Document"));
-        assert!(doc_xml.contains("Page 1"));
+        assert!(doc_xml.contains("Documento de ejemplo"));
+        assert!(doc_xml.contains("Página 1"));
         assert!(doc_xml.contains("<w:br w:type=\"page\"/>"));
     }
 
@@ -775,7 +773,7 @@ fn v1_exporters_and_pro_tools() {
         "Redacted text leaked in PDF content stream: {after_redact_text}"
     );
     // Unrelated text on page 1 outside the redacted band remains intact
-    assert!(after_redact_text.contains("Paperbat"));
+    assert!(after_redact_text.contains("ejemplo"));
 
     // Verify pure-Rust Word (.docx) -> selectable PDF roundtrip
     let word_docx = dir.join("roundtrip.docx");
@@ -785,7 +783,7 @@ fn v1_exporters_and_pro_tools() {
     assert!(word_pages >= 1);
     let word_text = extract_text(&word_as_pdf, None).unwrap();
     assert!(
-        word_text.contains("Paperbat Sample"),
+        word_text.contains("Documento de ejemplo"),
         "Word->PDF text missing: {word_text}"
     );
     let word_elems = inspect_page_elements(&word_as_pdf, 1).unwrap();
