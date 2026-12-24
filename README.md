@@ -11,12 +11,20 @@ El nombre viene de *q'inti*, colibrí en quechua.
 
 Este proyecto parte de [Paperbat de TargetZero1](https://github.com/TargetZero1/paperbat) (MIT) y sigue su propio camino. Los cambios están en el [CHANGELOG](CHANGELOG.md).
 
+## Descargar
+
+Para Windows 10 y 11: baja el archivo `Quinti_…_x64-setup.exe` de la [última versión](https://github.com/joaquin98gv/quinti/releases/latest) y ábrelo. Si ya tienes Quinti, lo actualiza.
+
+El instalador todavía no está firmado, así que Windows puede mostrar un aviso azul: *Más información > Ejecutar de todas formas*. Para comprobar que el archivo es el original, compara el resultado de `Get-FileHash` en PowerShell con `SHA256SUMS.txt`, que está en la misma página.
+
+Ahí mismo están la versión portátil, el `.msi` para administradores y la línea de comandos para Windows y Linux.
+
 ## Qué hace
 
 | | |
 | :--- | :--- |
 | **Editar** | Cambiar párrafos completos, mover o borrar textos e imágenes, buscar y reemplazar, agregar texto, imágenes, notas, resaltados, dibujos y sellos |
-| **Leer y comentar** | Una página, dos o como libro; enlaces que se pueden pulsar; comentarios con respuestas; impresión con el diálogo del sistema |
+| **Leer y comentar** | Una página, dos o como libro; enlaces que se pueden pulsar; comentarios con respuestas; impresión a tamaño real con vista previa |
 | **Convertir** | Abrir Word, Excel y PowerPoint como PDF. Exportar a Excel con las tablas en celdas, Word con tablas, PowerPoint, Markdown, HTML, PNG, JPEG y texto |
 | **Firmar** | Firma digital con certificado (archivo `.pfx` o instalado en Windows), comprobar firmas de otros, firma dibujada o escrita |
 | **Formularios** | Crear campos de texto, casillas, opciones y listas; rellenarlos |
