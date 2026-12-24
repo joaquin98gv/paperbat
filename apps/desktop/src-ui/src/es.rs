@@ -2,6 +2,96 @@
 
 /// Fixed texts.
 pub const TEXTS: &[(&str, &str)] = &[
+    ("Close without saving", "Cerrar sin guardar"),
+    ("hidden annotations", "anotaciones ocultas"),
+    (
+        "sound, video and attached files",
+        "sonido, video y archivos adjuntos",
+    ),
+    ("automatic actions", "acciones automáticas"),
+    (
+        "Printing, archiving and accessibility",
+        "Impresión, archivo y accesibilidad",
+    ),
+    ("Spanish", "Español"),
+    ("English", "Inglés"),
+    ("Portuguese", "Portugués"),
+    ("French", "Francés"),
+    ("German", "Alemán"),
+    ("Italian", "Italiano"),
+    (
+        "Apply the page changes first",
+        "Aplica primero los cambios de páginas",
+    ),
+    (
+        "Write a title for the document",
+        "Escribe un título para el documento",
+    ),
+    (
+        "Document prepared for screen readers",
+        "Documento preparado para lectores de pantalla",
+    ),
+    (
+        "Converted to PDF/A for long-term archiving",
+        "Convertido a PDF/A para archivarlo a largo plazo",
+    ),
+    (
+        "It says what each part is and in which order to read it",
+        "Indica qué es cada parte y en qué orden se lee",
+    ),
+    (
+        "It does not say what each part is nor in which order to read it",
+        "No indica qué es cada parte ni en qué orden se lee",
+    ),
+    ("It has no title", "No tiene título"),
+    ("It has a title", "Tiene título"),
+    ("It does not say its language", "No indica su idioma"),
+    ("It says its language", "Indica su idioma"),
+    (
+        "Every picture has a description",
+        "Todas las imágenes tienen descripción",
+    ),
+    ("What does it show?", "¿Qué muestra?"),
+    ("Accessibility", "Accesibilidad"),
+    ("Checking…", "Comprobando…"),
+    ("Title of the document", "Título del documento"),
+    ("Language of the document", "Idioma del documento"),
+    (
+        "Prepare for screen readers",
+        "Preparar para lectores de pantalla",
+    ),
+    ("Archive for years (PDF/A)", "Archivar por años (PDF/A)"),
+    (
+        "Keeps the fonts and colors inside the file, so it looks the same on any computer in the future. Archives, courts and public offices often ask for it.",
+        "Guarda las letras y los colores dentro del archivo, para que en el futuro se vea igual en cualquier equipo. Suelen pedirlo archivos, juzgados y oficinas públicas.",
+    ),
+    (
+        "Do it last: later changes may break the format. Digital signatures are lost.",
+        "Hazlo al final: los cambios posteriores pueden romper el formato. Las firmas digitales se pierden.",
+    ),
+    ("Convert to PDF/A", "Convertir a PDF/A"),
+    (
+        "Could not ask GitHub. Check your internet connection.",
+        "No se pudo consultar a GitHub. Revisa tu conexión a internet.",
+    ),
+    ("About Quinti", "Acerca de Quinti"),
+    (
+        "Your documents never leave this computer. Looking for a new version only asks GitHub for its number, and only if you want it.",
+        "Tus documentos nunca salen de este equipo. Al buscar una versión nueva solo se le pregunta a GitHub el número, y solo si tú quieres.",
+    ),
+    ("You have the latest version.", "Tienes la última versión."),
+    (
+        "Download the installer and open it: it closes Quinti, updates it and opens it again.",
+        "Descarga el instalador y ábrelo: cierra Quinti, lo actualiza y lo vuelve a abrir.",
+    ),
+    (
+        "Look for a new version when Quinti starts",
+        "Buscar versiones nuevas al abrir Quinti",
+    ),
+    ("Look for a new version", "Buscar versión nueva"),
+    ("Go to the download", "Ir a la descarga"),
+    ("About and new versions…", "Acerca de y versiones nuevas…"),
+    ("There is a new version", "Hay una versión nueva"),
     ("Open PDF File...", "Abrir archivo PDF..."),
     ("Browse local disk (Ctrl+O)", "Buscar en el equipo (Ctrl+O)"),
     ("File", "Archivo"),
@@ -971,11 +1061,316 @@ pub const TEXTS: &[(&str, &str)] = &[
         "El comentario ya no está en el documento",
     ),
     ("Not a PDF file", "No es un archivo PDF"),
+    ("Text, one line", "Texto de una línea"),
+    ("Text, several lines", "Texto de varias líneas"),
+    ("Checkbox", "Casilla"),
+    (
+        "Options, only one can be chosen",
+        "Opciones (se elige una sola)",
+    ),
+    ("Drop-down list", "Lista desplegable"),
+    (
+        "Apply the page changes before changing the form",
+        "Aplica los cambios de páginas antes de cambiar el formulario",
+    ),
+    ("Field added to the form", "Se agregó el campo"),
+    ("Field removed from the form", "Se quitó el campo"),
+    ("signature", "firma"),
+    ("Kind of field", "Tipo de campo"),
+    ("Name of the field", "Nombre del campo"),
+    ("Options, one per line", "Opciones, una por línea"),
+    ("Must be filled in", "Es obligatorio"),
+    (
+        "Drag the box on the page to the place of the field.",
+        "Arrastra el cuadro sobre la página hasta donde va el campo.",
+    ),
+    ("Add field", "Agregar campo"),
+    ("New field", "Nuevo campo"),
+    (
+        "This PDF has no fields to fill in. Add them here, or write over the page with Add Text.",
+        "Este PDF no tiene campos para rellenar. Agrégalos aquí, o escribe encima con Agregar texto.",
+    ),
+    ("Digital signatures", "Firmas digitales"),
+    ("Digital signature", "Firma digital"),
+    ("Two pages side by side", "Ver dos páginas juntas"),
+    (
+        "Two pages, with the first one as cover",
+        "Dos páginas, con la primera como portada",
+    ),
+    ("One page per row", "Una página por fila"),
+    ("Whole paragraphs", "Párrafos completos"),
+    ("Text", "Texto"),
+    (
+        "Drag or resize the signature box and finish in the panel on the right.",
+        "Mueve o cambia de tamaño el cuadro de la firma y termina en el panel de la derecha.",
+    ),
+    (
+        "Drag or resize the box of the field and finish in the panel on the right.",
+        "Mueve o cambia de tamaño el cuadro del campo y termina en el panel de la derecha.",
+    ),
+    (
+        "This document is digitally signed: changing it breaks the signature.",
+        "Este documento tiene firma digital: si lo cambias, la firma deja de ser válida.",
+    ),
+    ("PowerPoint Presentation", "Presentación de PowerPoint"),
+    (
+        "Microsoft PowerPoint (.pptx)",
+        "Microsoft PowerPoint (.pptx)",
+    ),
+    (
+        "Export to PowerPoint (.pptx)",
+        "Exportar a PowerPoint (.pptx)",
+    ),
+    (
+        "One slide per page, with text you can edit.",
+        "Una diapositiva por página, con texto que se puede editar.",
+    ),
+    (
+        "Sign with a certificate and check the signatures of a document.",
+        "Firma con un certificado y comprueba las firmas de un documento.",
+    ),
+    ("Create and fill forms", "Crear y rellenar formularios"),
+    (
+        "Add text fields, checkboxes and lists, or fill those of the PDF.",
+        "Agrega campos de texto, casillas y listas, o rellena los que ya tiene el PDF.",
+    ),
+    (
+        "Documents (PDF, Word, Excel, PowerPoint)",
+        "Documentos (PDF, Word, Excel, PowerPoint)",
+    ),
+    ("PDF Documents", "Documentos PDF"),
+    ("Certificates", "Certificados"),
+    (
+        "Converting the document to PDF…",
+        "Convirtiendo el documento a PDF…",
+    ),
+    (
+        "Drop PDFs, Word, Excel, PowerPoint or images anywhere",
+        "Suelta aquí PDF, Word, Excel, PowerPoint o imágenes",
+    ),
+    (
+        "Export PDF (Word, Excel, PowerPoint, images…)",
+        "Exportar PDF (Word, Excel, PowerPoint, imágenes…)",
+    ),
+    (
+        "Convert to Word, Excel, PowerPoint, Markdown, HTML or images",
+        "Convertir a Word, Excel, PowerPoint, Markdown, HTML o imágenes",
+    ),
+    ("Valid signature", "Firma válida"),
+    (
+        "What was signed has not changed, and Windows trusts who issued the certificate.",
+        "Lo que se firmó no cambió, y Windows confía en quien emitió el certificado.",
+    ),
+    (
+        "Unchanged, identity not proven",
+        "Sin cambios, identidad sin comprobar",
+    ),
+    (
+        "What was signed has not changed, but the certificate was made by its own owner: nobody else confirms who it is.",
+        "Lo que se firmó no cambió, pero el certificado lo creó su propio dueño: nadie más confirma quién es.",
+    ),
+    (
+        "Unchanged, expired certificate",
+        "Sin cambios, certificado vencido",
+    ),
+    (
+        "What was signed has not changed, but the certificate was not valid on the date of the signature.",
+        "Lo que se firmó no cambió, pero el certificado no estaba vigente en la fecha de la firma.",
+    ),
+    ("Revoked certificate", "Certificado revocado"),
+    (
+        "The issuer withdrew this certificate. Do not rely on this signature.",
+        "Quien emitió el certificado lo anuló. No confíes en esta firma.",
+    ),
+    (
+        "Unchanged, unknown issuer",
+        "Sin cambios, emisor desconocido",
+    ),
+    (
+        "What was signed has not changed, but Windows does not know who issued the certificate.",
+        "Lo que se firmó no cambió, pero Windows no conoce a quien emitió el certificado.",
+    ),
+    ("Could not be checked", "No se pudo comprobar"),
+    (
+        "This signature uses a format that Quinti does not know.",
+        "Esta firma usa un formato que Quinti no conoce.",
+    ),
+    ("Signature not valid", "Firma no válida"),
+    (
+        "The document was changed after it was signed, or the signature is damaged.",
+        "El documento cambió después de firmarse, o la firma está dañada.",
+    ),
+    (
+        "Apply the page changes before signing",
+        "Aplica los cambios de páginas antes de firmar",
+    ),
+    ("Digitally signed by", "Firmado digitalmente por"),
+    ("Unknown signer", "Firmante desconocido"),
+    (
+        "Something was added to the file after this signature, such as another signature.",
+        "Después de esta firma se agregó algo al archivo, como otra firma.",
+    ),
+    ("Date", "Fecha"),
+    ("Issuer", "Emisor"),
+    ("Reason", "Motivo"),
+    ("Location", "Lugar"),
+    ("Certificate", "Certificado"),
+    (
+        "From a file (.pfx, .p12)…",
+        "Desde un archivo (.pfx, .p12)…",
+    ),
+    (
+        "Choose certificate file…",
+        "Elegir archivo del certificado…",
+    ),
+    ("Certificate password", "Contraseña del certificado"),
+    ("Reason (optional)", "Motivo (opcional)"),
+    ("Location (optional)", "Lugar (opcional)"),
+    (
+        "Show the signature on the page",
+        "Mostrar la firma en la página",
+    ),
+    (
+        "Drag the box on the page to the place of the signature.",
+        "Arrastra el cuadro sobre la página hasta donde va la firma.",
+    ),
+    ("Change drawn signature", "Cambiar la firma dibujada"),
+    ("Add drawn signature", "Agregar firma dibujada"),
+    (
+        "Sign last: any later change breaks the signature.",
+        "Firma al final: cualquier cambio posterior invalida la firma.",
+    ),
+    ("Sign document", "Firmar documento"),
+    ("Sign with certificate", "Firmar con certificado"),
+    ("Checking signatures…", "Comprobando firmas…"),
+    (
+        "This PDF has no digital signatures.",
+        "Este PDF no tiene firmas digitales.",
+    ),
+    (
+        "Write a name for the field",
+        "escribe un nombre para el campo",
+    ),
+    (
+        "The name of a field cannot have dots",
+        "el nombre del campo no puede tener puntos",
+    ),
+    (
+        "There is already a field with that name",
+        "ya hay un campo con ese nombre",
+    ),
+    (
+        "Write at least two options, one per line",
+        "escribe al menos dos opciones, una por línea",
+    ),
+    (
+        "The paragraph is no longer there",
+        "el párrafo ya no está ahí",
+    ),
+    (
+        "Old Office files cannot be read: save it as .docx, .xlsx or .pptx",
+        "los archivos antiguos de Office no se pueden leer: guárdalo como .docx, .xlsx o .pptx",
+    ),
+    (
+        "wrong password, or not a certificate file (.pfx, .p12)",
+        "la contraseña no es correcta, o el archivo no es un certificado (.pfx, .p12)",
+    ),
+    (
+        "the private key of the certificate cannot be read",
+        "no se puede leer la clave privada del certificado",
+    ),
+    (
+        "the file has no certificate with its private key",
+        "el archivo no trae un certificado con su clave privada",
+    ),
+    (
+        "the certificate could not sign",
+        "el certificado no pudo firmar",
+    ),
+    (
+        "the certificates of Windows cannot be read",
+        "no se pueden leer los certificados de Windows",
+    ),
+    (
+        "the certificate uses a kind of key that is not supported",
+        "el certificado usa un tipo de clave que Quinti no maneja",
+    ),
+    (
+        "the certificate is no longer installed",
+        "el certificado ya no está instalado",
+    ),
+    (
+        "remove the password of the document before signing it",
+        "quita la contraseña del documento antes de firmarlo",
+    ),
+    (
+        "the certificate has expired or is not valid yet",
+        "el certificado venció o todavía no es válido",
+    ),
+    (
+        "the certificate chain is too long",
+        "la cadena de certificados es demasiado larga",
+    ),
+    (
+        "the signed file could not be verified, so it was not saved",
+        "no se pudo comprobar el archivo firmado, así que no se guardó",
+    ),
+    (
+        "the signature could not be written",
+        "no se pudo escribir la firma",
+    ),
+    (
+        "The file is damaged or protected with a password",
+        "el archivo está dañado o protegido con contraseña",
+    ),
+    (
+        "This is not an Excel workbook (.xlsx)",
+        "no es un libro de Excel (.xlsx)",
+    ),
+    (
+        "The workbook has nothing to convert",
+        "el libro no tiene nada que convertir",
+    ),
+    (
+        "This is not a PowerPoint presentation (.pptx)",
+        "no es una presentación de PowerPoint (.pptx)",
+    ),
+    (
+        "The presentation has no slides",
+        "la presentación no tiene diapositivas",
+    ),
+    ("The PDF has no pages", "el PDF no tiene páginas"),
 ];
 
 /// Texts with data: `{}` stands for each value and `{0}` for where it goes in Spanish. The values
 /// marked with `!` are translated too.
 pub const PATTERNS: &[(&str, &str)] = &[
+    (
+        "{} has changes that were not saved.",
+        "{0} tiene cambios sin guardar.",
+    ),
+    (
+        "Converted to PDF/A. Pages kept as an image: {}",
+        "Convertido a PDF/A. Páginas que quedaron como imagen: {0}",
+    ),
+    (
+        "Converted to PDF/A without: {}",
+        "Convertido a PDF/A sin: {0}",
+    ),
+    (
+        "{} picture(s) without a description",
+        "{0} imagen(es) sin descripción",
+    ),
+    (
+        "{} page(s) are only an image: recognize their text first (OCR)",
+        "{0} página(s) son solo una imagen: reconoce antes su texto (OCR)",
+    ),
+    ("Picture {} · Page {}", "Imagen {0} · Página {1}"),
+    ("Picture {}", "Imagen {0}"),
+    (
+        "Version {} is available.",
+        "La versión {0} está disponible.",
+    ),
     (
         "Could not open Word document: {}",
         "No se pudo abrir el documento de Word: {0!}",
@@ -1245,4 +1640,22 @@ pub const PATTERNS: &[(&str, &str)] = &[
     ("Comments ({})", "Comentarios ({0})"),
     ("Go to page {}", "Ir a la página {0}"),
     ("Opening {}", "Abriendo {0}"),
+    (
+        "Could not open the document: {}",
+        "No se pudo abrir el documento: {0!}",
+    ),
+    (
+        "Exported {} slide(s) to PowerPoint -> {}",
+        "Se exportó a PowerPoint ({0} diapositiva(s)) -> {1}",
+    ),
+    ("Delete the field {}", "Quitar el campo {0}"),
+    ("Date: {}", "Fecha: {0}"),
+    ("Reason: {}", "Motivo: {0}"),
+    ("expired on {}", "venció el {0}"),
+    ("until {}", "hasta el {0}"),
+    (
+        "Signed by {}. Save the document to keep it.",
+        "Firmado por {0}. Guarda el documento para conservarlo.",
+    ),
+    ("Digital signature: {}", "Firma digital: {0!}"),
 ];

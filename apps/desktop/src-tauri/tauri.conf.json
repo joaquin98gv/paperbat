@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Quinti",
-  "version": "1.1.5",
+  "version": "1.2.0",
   "identifier": "io.github.joaquin98gv.quinti",
   "build": {
     "beforeDevCommand": "trunk serve --config src-ui/Trunk.toml",
@@ -22,11 +22,14 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'self' ipc: http://ipc.localhost; frame-src blob:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'"
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'self' ipc: http://ipc.localhost https://api.github.com/repos/joaquin98gv/quinti/releases/latest; frame-src blob:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'"
     }
   },
   "bundle": {
     "active": true,
+    "publisher": "Joaquin Gonzalez",
+    "homepage": "https://github.com/joaquin98gv/quinti",
+    "copyright": "MIT",
     "targets": ["nsis", "msi"],
     "shortDescription": "Estudio de PDF que funciona sin internet",
     "longDescription": "Edita, une, divide, firma, protege, tacha, reconoce texto (OCR), compara y exporta PDF a Word y Excel, todo en tu equipo y sin internet.",
@@ -48,6 +51,9 @@
     "windows": {
       "nsis": {
         "installerIcon": "icons/icon.ico",
+        "sidebarImage": "installer/sidebar.bmp",
+        "headerImage": "installer/header.bmp",
+        "installerHooks": "installer/hooks.nsh",
         "installMode": "currentUser",
         "languages": ["Spanish"]
       }

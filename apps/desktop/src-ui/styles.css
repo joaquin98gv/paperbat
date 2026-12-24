@@ -1978,7 +1978,8 @@ kbd,
   background: var(--bg-banner);
   border-bottom: 1px solid var(--bg-banner-border);
   color: var(--text);
-  padding: 7px 14px;
+  /* The floating toolbar is on the left */
+  padding: 7px 14px 7px 80px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -3183,4 +3184,177 @@ kbd,
   .template-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+/* Two pages side by side: both columns are as wide as the widest page */
+.pages-flow.two {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: start;
+}
+
+.pages-flow.two .page-stage {
+  justify-self: end;
+}
+
+.pages-flow.two:not(.book) .page-stage:nth-child(even),
+.pages-flow.book .page-stage:nth-child(odd) {
+  justify-self: start;
+}
+
+.pages-flow.book .page-stage:first-child {
+  grid-column: 2;
+}
+
+.overlay-label {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--blue);
+}
+
+.signature-card,
+.signature-form,
+.form-row {
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  background: var(--bg-card);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.signature-form {
+  gap: 10px;
+}
+
+.signature-card {
+  border-left: 3px solid #f59e0b;
+}
+
+.signature-card.good {
+  border-left-color: #22c55e;
+}
+
+.signature-card.bad {
+  border-left-color: #ef4444;
+}
+
+.signature-name {
+  font-size: 13px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.signature-verdict {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.signature-row {
+  display: grid;
+  grid-template-columns: 74px 1fr;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.signature-row span:first-child {
+  color: var(--text-muted);
+}
+
+.signature-row span:last-child {
+  overflow-wrap: anywhere;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.field textarea {
+  resize: vertical;
+  font-family: inherit;
+  line-height: 1.45;
+}
+
+.field-group {
+  border: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.field-group legend {
+  padding: 0;
+  margin-bottom: 4px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.check-field {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.archive-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 6px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.archive-panel h4 {
+  margin: 4px 0 0;
+  font-size: 13px;
+}
+
+.about-modal {
+  max-width: 460px;
+  width: 92%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.about-modal h3,
+.about-modal p {
+  margin: 0;
+}
+
+.about-state:empty {
+  display: none;
+}
+
+.about-state {
+  font-weight: 600;
+}
+
+.about-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }

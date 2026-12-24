@@ -1,3 +1,4 @@
+use crate::i18n::t;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::collections::HashMap;
 use wasm_bindgen::prelude::*;
@@ -210,6 +211,8 @@ pub struct PageEditableContent {
     #[serde(default)]
     pub page_height_pt: f32,
     pub text_blocks: Vec<EditableTextBlock>,
+    #[serde(default)]
+    pub paragraph_blocks: Vec<EditableTextBlock>,
     pub image_blocks: Vec<EditableImageBlock>,
 }
 
@@ -226,6 +229,76 @@ pub struct FormFieldInfo {
     pub field_type: String,
     pub value: String,
     pub read_only: bool,
+    #[serde(default)]
+    pub multiline: bool,
+    #[serde(default)]
+    pub options: Vec<FormFieldOption>,
+    #[serde(default)]
+    pub page_number: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FormFieldOption {
+    pub value: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FormFieldSpec {
+    /// `text`, `paragraph`, `checkbox`, `radio` or `dropdown`
+    pub kind: String,
+    pub name: String,
+    pub page: u32,
+    pub rect: NormalizedRect,
+    pub options: Vec<String>,
+    pub required: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ParagraphLook {
+    pub font_size: Option<f32>,
+    pub color: Option<RgbColor>,
+    pub bold: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct SigningCertificate {
+    pub id: String,
+    pub name: String,
+    pub issuer: String,
+    pub valid_until: String,
+    pub expired: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CertificateSource {
+    File { path: String, password: String },
+    Installed { id: String },
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SignatureOptions {
+    pub reason: String,
+    pub location: String,
+    pub page: Option<u32>,
+    pub rect: Option<NormalizedRect>,
+    pub lines: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct SignatureInfo {
+    pub page_number: Option<u32>,
+    pub signer: String,
+    pub issuer: String,
+    pub date: Option<String>,
+    pub reason: String,
+    pub location: String,
+    /// `valid`, `broken` or `unsupported`
+    pub status: String,
+    /// `trusted`, `unknown`, `self_signed`, `expired` or `revoked`
+    pub trust: String,
+    pub covers_document: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -263,9 +336,11 @@ pub async fn pick_open_pdf() -> Option<String> {
             "multiple": false,
             "directory": false,
             "filters": [
-                { "name": "Documents (PDF, Word)", "extensions": ["pdf", "docx"] },
-                { "name": "PDF Documents", "extensions": ["pdf"] },
-                { "name": "Word Documents (.docx)", "extensions": ["docx"] }
+                {
+                    "name": t("Documents (PDF, Word, Excel, PowerPoint)"),
+                    "extensions": ["pdf", "docx", "xlsx", "xlsm", "pptx", "ppsx"]
+                },
+                { "name": t("PDF Documents"), "extensions": ["pdf"] }
             ]
         }
     });
@@ -365,6 +440,24 @@ pub async fn pick_save_with_ext(
 
 pub async fn get_startup_files() -> Result<Vec<String>, String> {
     tauri_invoke("cmd_get_startup_files", &serde_json::json!({})).await
+}
+
+/// Ask before something that cannot be undone. Closing the question means no.
+pub async fn confirm(text: &str, accept: &str, cancel: &str) -> bool {
+    tauri_invoke(
+        "cmd_confirm",
+        &serde_json::json!({ "text": text, "accept": accept, "cancel": cancel }),
+    )
+    .await
+    .unwrap_or(false)
+}
+
+pub async fn set_unsaved(unsaved: bool) -> Result<(), String> {
+    tauri_invoke_unit(
+        "cmd_set_unsaved",
+        &serde_json::json!({ "unsaved": unsaved }),
+    )
+    .await
 }
 
 pub async fn quit_app() -> Result<(), String> {
@@ -647,13 +740,21 @@ pub async fn export_images(
     .await
 }
 
-pub async fn docx_to_pdf(input: &str, output: &str) -> Result<u32, String> {
+/// Whether it is a document that has to become a PDF before opening it.
+pub fn is_office(path: &str) -> bool {
+    let path = path.to_ascii_lowercase();
+    [".docx", ".xlsx", ".xlsm", ".pptx", ".ppsx"]
+        .iter()
+        .any(|ext| path.ends_with(ext))
+}
+
+pub async fn office_to_pdf(input: &str, output: &str) -> Result<u32, String> {
     #[derive(Serialize)]
     struct Args<'a> {
         input: &'a str,
         output: &'a str,
     }
-    tauri_invoke("cmd_docx_to_pdf", &Args { input, output }).await
+    tauri_invoke("cmd_office_to_pdf", &Args { input, output }).await
 }
 
 pub async fn create_sample_pdf() -> Result<String, String> {
@@ -793,6 +894,149 @@ pub async fn edit_text_block(
             "bold": bold,
             "output": output
         }),
+    )
+    .await
+}
+
+pub async fn edit_paragraph(
+    input: &str,
+    page: u32,
+    op_index: usize,
+    text: &str,
+    look: &ParagraphLook,
+    output: &str,
+) -> Result<(), String> {
+    tauri_invoke_unit(
+        "cmd_edit_paragraph",
+        &serde_json::json!({
+            "input": input,
+            "page": page,
+            "opIndex": op_index,
+            "text": text,
+            "look": look,
+            "output": output
+        }),
+    )
+    .await
+}
+
+pub async fn add_form_field(input: &str, spec: &FormFieldSpec, output: &str) -> Result<(), String> {
+    tauri_invoke_unit(
+        "cmd_add_form_field",
+        &serde_json::json!({ "input": input, "spec": spec, "output": output }),
+    )
+    .await
+}
+
+pub async fn delete_form_field(input: &str, name: &str, output: &str) -> Result<(), String> {
+    tauri_invoke_unit(
+        "cmd_delete_form_field",
+        &serde_json::json!({ "input": input, "name": name, "output": output }),
+    )
+    .await
+}
+
+pub async fn list_signatures(path: &str) -> Result<Vec<SignatureInfo>, String> {
+    tauri_invoke("cmd_list_signatures", &serde_json::json!({ "path": path })).await
+}
+
+pub async fn list_signing_certificates() -> Result<Vec<SigningCertificate>, String> {
+    tauri_invoke("cmd_list_signing_certificates", &serde_json::json!({})).await
+}
+
+/// Returns the name of the signer.
+pub async fn sign_pdf(
+    input: &str,
+    source: &CertificateSource,
+    options: &SignatureOptions,
+    drawn: Option<&str>,
+    output: &str,
+) -> Result<String, String> {
+    tauri_invoke(
+        "cmd_sign_pdf",
+        &serde_json::json!({
+            "input": input,
+            "source": source,
+            "options": options,
+            "drawn": drawn,
+            "output": output
+        }),
+    )
+    .await
+}
+
+pub async fn pick_certificate() -> Option<String> {
+    let args = serde_json::json!({
+        "options": {
+            "multiple": false,
+            "directory": false,
+            "filters": [{ "name": t("Certificates"), "extensions": ["pfx", "p12"] }]
+        }
+    });
+    let val: serde_json::Value = tauri_invoke("plugin:dialog|open", &args).await.ok()?;
+    val.as_str().map(ToString::to_string)
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Picture {
+    pub page: Option<u32>,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AccessibilityReport {
+    pub tagged: bool,
+    pub title: String,
+    pub language: String,
+    pub pages_without_text: Vec<u32>,
+    pub pictures: Vec<Picture>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AccessibilityOptions {
+    pub title: String,
+    pub language: String,
+    pub descriptions: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ArchiveReport {
+    pub drawn_pages: Vec<u32>,
+    pub removed: Vec<String>,
+}
+
+pub async fn check_accessibility(path: &str) -> Result<AccessibilityReport, String> {
+    tauri_invoke(
+        "cmd_check_accessibility",
+        &serde_json::json!({ "path": path }),
+    )
+    .await
+}
+
+pub async fn make_accessible(
+    input: &str,
+    options: &AccessibilityOptions,
+    output: &str,
+) -> Result<(), String> {
+    tauri_invoke_unit(
+        "cmd_make_accessible",
+        &serde_json::json!({ "input": input, "options": options, "output": output }),
+    )
+    .await
+}
+
+pub async fn convert_to_pdfa(input: &str, output: &str) -> Result<ArchiveReport, String> {
+    tauri_invoke(
+        "cmd_convert_to_pdfa",
+        &serde_json::json!({ "input": input, "output": output }),
+    )
+    .await
+}
+
+pub async fn export_pptx(input: &str, output: &str) -> Result<u32, String> {
+    tauri_invoke(
+        "cmd_export_pptx",
+        &serde_json::json!({ "input": input, "output": output }),
     )
     .await
 }

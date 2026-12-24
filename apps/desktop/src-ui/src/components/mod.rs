@@ -1,9 +1,13 @@
+pub mod about_modal;
 pub mod all_tools_view;
+pub mod archive_panel;
 pub mod comments_panel;
 pub mod document_studio;
 pub mod edit_ctx;
+pub mod forms_panel;
 pub mod home_view;
 pub mod organize_grid_view;
 pub mod page_loader;
 pub mod pdf_spaces_view;
 pub mod signature_modal;
+pub mod signatures_panel;

@@ -7,6 +7,7 @@ use crate::tauri_api::{self, PageEditableContent, RenderedPage};
 use crate::types::StatusKind;
 use leptos::prelude::*;
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::sync::Arc;
 
 const MAX_IN_FLIGHT: usize = 2;
@@ -14,6 +15,87 @@ const MAX_IN_FLIGHT: usize = 2;
 pub const KEEP_AROUND: usize = 4;
 pub const PAGE_GAP: f32 = 16.0;
 pub const PAGES_TOP: f32 = 24.0;
+
+/// How the pages are laid out on screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Columns {
+    #[default]
+    One,
+    /// Pages 1 and 2 side by side, then 3 and 4
+    Two,
+    /// The first page alone, as the cover of a book
+    Book,
+}
+
+impl Columns {
+    pub fn next(self) -> Self {
+        match self {
+            Self::One => Self::Two,
+            Self::Two => Self::Book,
+            Self::Book => Self::One,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::One => "one",
+            Self::Two => "two",
+            Self::Book => "book",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Self {
+        [Self::Two, Self::Book]
+            .into_iter()
+            .find(|c| c.name() == name)
+            .unwrap_or_default()
+    }
+}
+
+/// Sizes of the pages at 100 %, in the order shown, and how many go on each row.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct PageFlow {
+    pub sizes: Vec<(f32, f32)>,
+    pub columns: Columns,
+}
+
+impl PageFlow {
+    pub fn row_of(&self, index: usize) -> usize {
+        match self.columns {
+            Columns::One => index,
+            Columns::Two => index / 2,
+            Columns::Book => index.div_ceil(2),
+        }
+    }
+
+    /// Pages of a row
+    pub fn row(&self, row: usize) -> Range<usize> {
+        let (start, end) = match self.columns {
+            Columns::One => (row, row + 1),
+            Columns::Two => (row * 2, row * 2 + 2),
+            Columns::Book => ((row * 2).saturating_sub(1), row * 2 + 1),
+        };
+        let count = self.sizes.len();
+        start.min(count)..end.min(count)
+    }
+
+    pub fn row_height(&self, row: usize) -> f32 {
+        self.sizes[self.row(row)]
+            .iter()
+            .fold(0.0, |max, size| size.1.max(max))
+    }
+
+    /// Room for the row of a page: both columns are as wide as the widest page of the document.
+    pub fn row_size(&self, index: usize) -> (f32, f32) {
+        let height = self.row_height(self.row_of(index));
+        let own = self.sizes.get(index).map_or(595.0, |s| s.0);
+        let width = match self.columns {
+            Columns::One => own,
+            _ => self.sizes.iter().fold(0.0_f32, |max, s| s.0.max(max)) * 2.0,
+        };
+        (width.max(1.0), height.max(1.0))
+    }
+}
 
 /// Something loaded for a page. `stamp` changes on every load, so views can react to one page
 /// without comparing its contents.
@@ -218,22 +300,23 @@ impl PageLoader {
 }
 
 /// Distance from the top of the scrolled content to the top of page `index`.
-pub fn page_top(dims: &[(f32, f32)], zoom: f32, index: usize) -> f32 {
+pub fn page_top(flow: &PageFlow, zoom: f32, index: usize) -> f32 {
     PAGES_TOP
-        + dims
-            .iter()
-            .take(index)
-            .map(|d| d.1 * zoom + PAGE_GAP)
+        + (0..flow.row_of(index))
+            .map(|row| flow.row_height(row) * zoom + PAGE_GAP)
             .sum::<f32>()
 }
 
-/// Page at height `y` of the scrolled content, and how far into that page it falls (0 to 1).
-pub fn page_at(dims: &[(f32, f32)], zoom: f32, y: f32) -> (usize, f32) {
+/// First page of the row at height `y` of the scrolled content, and how far into the row it falls
+/// (0 to 1).
+pub fn page_at(flow: &PageFlow, zoom: f32, y: f32) -> (usize, f32) {
     let mut top = PAGES_TOP;
-    for (i, d) in dims.iter().enumerate() {
-        let h = (d.1 * zoom).max(1.0);
-        if y < top + h + PAGE_GAP || i + 1 == dims.len() {
-            return (i, ((y - top) / h).clamp(0.0, 1.0));
+    let count = flow.sizes.len();
+    let rows = count.checked_sub(1).map_or(0, |last| flow.row_of(last) + 1);
+    for row in 0..rows {
+        let h = (flow.row_height(row) * zoom).max(1.0);
+        if y < top + h + PAGE_GAP || row + 1 == rows {
+            return (flow.row(row).start, ((y - top) / h).clamp(0.0, 1.0));
         }
         top += h + PAGE_GAP;
     }
